@@ -53,42 +53,39 @@ const BillFromSection = () => {
              */}
             <PartyPicker kind="sender" />
 
+            {/* Five fields only — street address and postal code were removed. */}
             <FormInput
                 name="sender.name"
-                label={_t("form.steps.fromAndTo.name")}
-                placeholder="Your name"
-            />
-            <FormInput
-                name="sender.address"
-                label={_t("form.steps.fromAndTo.address")}
-                placeholder="Your address"
-            />
-            <FormInput
-                name="sender.zipCode"
-                label={_t("form.steps.fromAndTo.zipCode")}
-                placeholder="Your zip code"
+                label={_t("form.steps.fromAndTo.senderName")}
+                placeholder={_t("form.steps.fromAndTo.senderName")}
             />
             <FormInput
                 name="sender.city"
                 label={_t("form.steps.fromAndTo.city")}
-                placeholder="Your city"
+                placeholder={_t("form.steps.fromAndTo.city")}
             />
             <FormInput
                 name="sender.country"
                 label={_t("form.steps.fromAndTo.country")}
-                placeholder="Your country"
+                placeholder={_t("form.steps.fromAndTo.country")}
             />
             <FormInput
                 name="sender.email"
                 label={_t("form.steps.fromAndTo.email")}
-                placeholder="Your email"
+                placeholder="name@example.com"
+                type="email"
+                dir="ltr"
             />
             <FormInput
                 name="sender.phone"
                 label={_t("form.steps.fromAndTo.phone")}
-                placeholder="Your phone number"
+                placeholder="+966 5X XXX XXXX"
                 type="text"
                 inputMode="tel"
+                // LTR and isolated, so a leading "+" stays in front of the
+                // digits instead of jumping to the end inside an RTL form.
+                dir="ltr"
+                style={{ unicodeBidi: "isolate" }}
                 pattern="[0-9+\-\(\)\s]*"
                 aria-describedby="phone-format"
                 onInput={(e) => {

@@ -3,13 +3,11 @@ import TemplateFrame, {
     type TemplateProps,
 } from "../TemplateFrame";
 import {
-    ContactFooter,
     DocumentMeta,
     ItemsTable,
     Logo,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -91,10 +89,8 @@ export default function Bordered(props: TemplateProps) {
                     style={{ borderColor: theme.accentColor }}
                 >
                     <NotesBlock ctx={ctx} />
-                    <PaymentBlock ctx={ctx} />
                     <div className="space-y-3">
                         <SignatureBlock ctx={ctx} />
-                        <ContactFooter ctx={ctx} />
                     </div>
                 </div>
             </div>

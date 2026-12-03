@@ -33,6 +33,12 @@ export type InvoiceTemplateExtras = {
     /** Overrides the direction derived from `locale`. */
     dir?: "ltr" | "rtl";
     /**
+     * The default official stamp, used when the invoice has no stamp of its
+     * own. Omitted, it falls back to DEFAULT_STAMP_SRC; an empty string means
+     * the default could not be loaded and no stamp is printed.
+     */
+    defaultStamp?: string;
+    /**
      * Presentation options. Optional and individually defaulted, so invoices
      * saved before theming existed still render.
      */

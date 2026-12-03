@@ -26,12 +26,12 @@
         "billFrom": "Bill From",
         "billTo": "Bill To",
         "name": "Name",
-        "address": "Address",
-        "zipCode": "Zip",
+        "senderName": "Organisation name",
+        "receiverName": "Client name",
         "city": "City",
         "country": "Country",
         "email": "Email",
-        "phone": "Phone",
+        "phone": "Mobile number",
         "addCustomInput": "Add Custom Input",
         "sender": "Sender",
         "receiver": "Receiver"
@@ -58,14 +58,16 @@
         "addNewItem": "Add a new item",
         "removeItem": "Remove item"
       },
-      "paymentInfo": {
-        "heading": "Payment Information",
-        "bankName": "Bank Name",
-        "accountName": "Account Name",
-        "accountNumber": "Account Number"
-      },
       "summary": {
         "heading": "Summary",
+        "stamp": {
+          "heading": "Official stamp",
+          "description": "The default stamp is printed on every invoice. Upload a different image to replace it on this invoice.",
+          "usingDefault": "Using the default stamp",
+          "upload": "Upload a different stamp",
+          "restoreDefault": "Restore default stamp",
+          "readError": "Could not read that image."
+        },
         "signature": {
           "heading": "Signature",
           "placeholder": "Click to add signature",
@@ -196,11 +198,8 @@
     "additionalNotes": "Additional notes",
     "paymentTerms": "Payment terms",
     "signature": "Signature",
-    "paymentInfoHeading": "Please send the payment to this address",
-    "bankName": "Bank",
-    "accountName": "Account name",
-    "accountNumber": "Account no",
-    "contactHeading": "If you have any questions concerning this invoice, use the following contact information:",
+    "stamp": "Official stamp",
+    "stampAlt": "Official stamp of {name}",
     "logoAlt": "Logo of {name}",
     "signatureAlt": "Signature of {name}"
   },

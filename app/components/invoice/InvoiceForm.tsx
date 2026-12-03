@@ -13,7 +13,6 @@ import {
     BillToSection,
     InvoiceDetails,
     Items,
-    PaymentInformation,
     InvoiceSummary,
 } from "@/app/components";
 
@@ -123,11 +122,8 @@ const InvoiceForm = () => {
                     <Items />
                 </WizardStep>
 
+                {/* No payment-information step: items go straight to the summary. */}
                 <WizardStep step={3}>
-                    <PaymentInformation />
-                </WizardStep>
-
-                <WizardStep step={4}>
                     <InvoiceSummary />
                 </WizardStep>
             </div>

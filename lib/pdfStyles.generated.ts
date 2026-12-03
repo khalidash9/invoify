@@ -487,6 +487,9 @@ video {
 .relative {
   position: relative;
 }
+.isolate {
+  isolation: isolate;
+}
 .mx-auto {
   margin-left: auto;
   margin-right: auto;
@@ -539,6 +542,9 @@ video {
 .block {
   display: block;
 }
+.inline-block {
+  display: inline-block;
+}
 .flex {
   display: flex;
 }
@@ -550,6 +556,12 @@ video {
 }
 .grid {
   display: grid;
+}
+.h-0 {
+  height: 0px;
+}
+.h-0\.5 {
+  height: 0.125rem;
 }
 .h-1 {
   height: 0.25rem;
@@ -577,6 +589,9 @@ video {
 }
 .border-collapse {
   border-collapse: collapse;
+}
+.grid-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .flex-col {
   flex-direction: column;
@@ -858,6 +873,9 @@ video {
 }
 .leading-relaxed {
   line-height: 1.625;
+}
+.leading-tight {
+  line-height: 1.25;
 }
 .tracking-\[0\.25em\] {
   letter-spacing: 0.25em;

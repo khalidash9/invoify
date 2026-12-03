@@ -46,10 +46,21 @@ const InvoiceDetails = () => {
                         )}
                     />
 
+                    {/*
+                     * Free text, matched to the pre-assigned order number
+                     * (ORD-2026-001, SRV-105). LTR so the prefix and hyphens
+                     * read in order inside the RTL form. Can be pre-filled from
+                     * ?orderNumber= or ?invoiceNumber= — see contexts/Providers.
+                     */}
                     <FormInput
                         name="details.invoiceNumber"
                         label={_t("form.steps.invoiceDetails.invoiceNumber")}
-                        placeholder="Invoice number"
+                        placeholder="ORD-2026-001"
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        dir="ltr"
+                        style={{ unicodeBidi: "isolate" }}
                     />
 
                     <DatePickerFormField

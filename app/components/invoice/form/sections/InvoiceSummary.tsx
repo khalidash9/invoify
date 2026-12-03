@@ -8,6 +8,7 @@ import {
     SignatureModal,
     Subheading,
 } from "@/app/components";
+import StampUpload from "@/app/components/invoice/form/StampUpload";
 
 // Contexts
 import { useTranslationContext } from "@/contexts/TranslationContext";
@@ -25,6 +26,9 @@ const InvoiceSummary = () => {
                         {/* Signature dialog */}
                         <SignatureModal />
                     </SignatureContextProvider>
+
+                    {/* Official stamp: printed by default, replaceable here. */}
+                    <StampUpload />
 
                     {/* Additional notes & Payment terms */}
                     <FormTextarea

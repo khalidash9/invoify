@@ -3,13 +3,11 @@ import TemplateFrame, {
     type TemplateProps,
 } from "../TemplateFrame";
 import {
-    ContactFooter,
     DocumentMeta,
     ItemsTable,
     Logo,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -34,9 +32,8 @@ export default function Letterhead(props: TemplateProps) {
                 >
                     {data.sender.name}
                 </p>
-                <p data-edit-field="sender.address" className={`${scale.body} text-gray-500`}>
+                <p data-edit-field="sender.city" className={`${scale.body} text-gray-500`}>
                     {[
-                        data.sender.address,
                         data.sender.city,
                         data.sender.country,
                     ]
@@ -78,7 +75,6 @@ export default function Letterhead(props: TemplateProps) {
 
             <div className={`${scale.sectionGap} grid gap-6 sm:grid-cols-2`}>
                 <NotesBlock ctx={ctx} />
-                <PaymentBlock ctx={ctx} />
             </div>
 
             <div className="mt-auto pt-8 text-center">
@@ -89,7 +85,6 @@ export default function Letterhead(props: TemplateProps) {
                     className="mt-4 border-t pt-3"
                     style={{ borderColor: theme.accentColor }}
                 >
-                    <ContactFooter ctx={ctx} />
                 </div>
             </div>
         </TemplateFrame>

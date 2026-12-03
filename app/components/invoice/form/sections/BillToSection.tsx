@@ -48,42 +48,38 @@ const BillToSection = () => {
             {/* Save this client, or fill the fields from one saved before. */}
             <PartyPicker kind="receiver" />
 
+            {/* Five fields only — street address and postal code were removed. */}
             <FormInput
                 name="receiver.name"
-                label={_t("form.steps.fromAndTo.name")}
-                placeholder="Receiver name"
-            />
-            <FormInput
-                name="receiver.address"
-                label={_t("form.steps.fromAndTo.address")}
-                placeholder="Receiver address"
-            />
-            <FormInput
-                name="receiver.zipCode"
-                label={_t("form.steps.fromAndTo.zipCode")}
-                placeholder="Receiver zip code"
+                label={_t("form.steps.fromAndTo.receiverName")}
+                placeholder={_t("form.steps.fromAndTo.receiverName")}
             />
             <FormInput
                 name="receiver.city"
                 label={_t("form.steps.fromAndTo.city")}
-                placeholder="Receiver city"
+                placeholder={_t("form.steps.fromAndTo.city")}
             />
             <FormInput
                 name="receiver.country"
                 label={_t("form.steps.fromAndTo.country")}
-                placeholder="Receiver country"
+                placeholder={_t("form.steps.fromAndTo.country")}
             />
             <FormInput
                 name="receiver.email"
                 label={_t("form.steps.fromAndTo.email")}
-                placeholder="Receiver email"
+                placeholder="name@example.com"
+                type="email"
+                dir="ltr"
             />
             <FormInput
                 name="receiver.phone"
                 label={_t("form.steps.fromAndTo.phone")}
-                placeholder="Receiver phone number"
+                placeholder="+966 5X XXX XXXX"
                 type="text"
                 inputMode="tel"
+                // See BillFromSection: keeps "+966…" from flipping in RTL.
+                dir="ltr"
+                style={{ unicodeBidi: "isolate" }}
                 pattern="[0-9+\-\(\)\s]*"
                 aria-describedby="phone-format"
                 onInput={(e) => {

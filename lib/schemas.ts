@@ -21,21 +21,12 @@ const imageDataUrl = z
         message: "Logo must be an embedded image",
     });
 
-// TODO: Refactor some of the validators. Ex: name and zipCode or address and country have same rules
 // Field Validators
 const fieldValidators = {
     name: z
         .string()
         .min(2, { message: "Must be at least 2 characters" })
         .max(50, { message: "Must be at most 50 characters" }),
-    address: z
-        .string()
-        .min(2, { message: "Must be at least 2 characters" })
-        .max(70, { message: "Must be between 2 and 70 characters" }),
-    zipCode: z
-        .string()
-        .min(2, { message: "Must be between 2 and 20 characters" })
-        .max(20, { message: "Must be between 2 and 20 characters" }),
     city: z
         .string()
         .min(1, { message: "Must be between 1 and 50 characters" })
@@ -100,10 +91,13 @@ const CustomInputSchema = z.object({
     value: z.string(),
 });
 
+/*
+ * Sender and receiver carry exactly five fields: name, city, country, email,
+ * phone. Street address and postal code were removed. Invoices saved before
+ * that still parse — z.object strips the unknown keys rather than failing.
+ */
 const InvoiceSenderSchema = z.object({
     name: fieldValidators.name,
-    address: fieldValidators.address,
-    zipCode: fieldValidators.zipCode,
     city: fieldValidators.city,
     country: fieldValidators.country,
     email: fieldValidators.email,
@@ -113,8 +107,6 @@ const InvoiceSenderSchema = z.object({
 
 const InvoiceReceiverSchema = z.object({
     name: fieldValidators.name,
-    address: fieldValidators.address,
-    zipCode: fieldValidators.zipCode,
     city: fieldValidators.city,
     country: fieldValidators.country,
     email: fieldValidators.email,
@@ -130,10 +122,15 @@ const ItemSchema = z.object({
     total: fieldValidators.stringToNumber,
 });
 
+/**
+ * Kept only so invoices saved before the payment step was removed still parse.
+ * The form no longer writes these and no template renders them, so none of
+ * them may be required — a blank bank field must never block the PDF.
+ */
 const PaymentInformationSchema = z.object({
-    bankName: fieldValidators.stringMin1,
-    accountName: fieldValidators.stringMin1,
-    accountNumber: fieldValidators.stringMin1,
+    bankName: fieldValidators.stringOptional,
+    accountName: fieldValidators.stringOptional,
+    accountNumber: fieldValidators.stringOptional,
 });
 
 const DiscountDetailsSchema = z.object({
@@ -183,7 +180,23 @@ const ThemeSchema = z.object({
 const InvoiceDetailsSchema = z.object({
     theme: ThemeSchema.optional(),
     invoiceLogo: imageDataUrl.optional(),
-    invoiceNumber: fieldValidators.stringMin1,
+    /**
+     * A replacement for the default official stamp. Empty means "use the
+     * default" (public/stamp.png or NEXT_PUBLIC_STAMP_URL). The default is
+     * resolved at render time rather than stored, so it never bloats saved
+     * invoices, and it is a data URL for the same SSRF reason as the logo.
+     */
+    stamp: imageDataUrl.optional(),
+    /**
+     * Free text on purpose: it carries pre-assigned order numbers such as
+     * ORD-2026-001 or SRV-105, so it is trimmed and bounded but never parsed
+     * as a number.
+     */
+    invoiceNumber: z
+        .string()
+        .trim()
+        .min(1, { message: "Must be at least 1 character" })
+        .max(60, { message: "Must be at most 60 characters" }),
     invoiceDate: fieldValidators.date,
     dueDate: fieldValidators.date,
     purchaseOrderNumber: fieldValidators.stringOptional,

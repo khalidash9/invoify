@@ -26,6 +26,18 @@ import { ChargesContextProvider } from "@/contexts/ChargesContext";
 // Storage
 import { readSecure } from "@/lib/secureStore";
 
+// Invoice number
+import {
+  INVOICE_NUMBER_QUERY_KEYS,
+  invoiceNumberFromQuery,
+} from "@/lib/invoiceNumber";
+
+// Templates
+import {
+  DEFAULT_TEMPLATE_ID,
+  VISIBLE_TEMPLATE_IDS,
+} from "@/app/components/templates/invoice-pdf/registry";
+
 // Types
 import { InvoiceType } from "@/types";
 
@@ -51,9 +63,18 @@ const readDraft = async (): Promise<InvoiceType | null> => {
    * type yet.
    */
   const parsed = await readSecure<{
-    details?: { invoiceDate?: unknown; dueDate?: unknown };
+    details?: { invoiceDate?: unknown; dueDate?: unknown; pdfTemplate?: unknown };
   }>(LOCAL_STORAGE_INVOICE_DRAFT_KEY);
   if (!parsed) return null;
+
+  // A draft started on a template that is no longer offered moves to the
+  // house template, since the gallery would give no way to pick it again.
+  if (
+    parsed.details &&
+    !VISIBLE_TEMPLATE_IDS.includes(Number(parsed.details.pdfTemplate))
+  ) {
+    parsed.details.pdfTemplate = DEFAULT_TEMPLATE_ID;
+  }
 
   // revive dates
   if (parsed.details) {
@@ -95,8 +116,30 @@ const Providers = ({ children }: ProvidersProps) => {
   useEffect(() => {
     let active = true;
     readDraft().then((draft) => {
-      if (active && draft) {
+      if (!active) return;
+      if (draft) {
         form.reset(draft, { keepDefaultValues: false });
+      }
+
+      /*
+       * A pre-assigned number in the link (?orderNumber= or ?invoiceNumber=)
+       * wins over whatever the draft held: the link is the newer, explicit
+       * instruction. Applied after the draft so the restore cannot overwrite
+       * it. window.location rather than useSearchParams, which would force
+       * this whole tree into a Suspense boundary.
+       */
+      const fromLink = invoiceNumberFromQuery(window.location.search);
+      if (fromLink) {
+        form.setValue("details.invoiceNumber", fromLink, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+
+        // Drop the parameter so a later refresh does not undo an edit the
+        // user has since made to the number. Other parameters (?step=) stay.
+        const url = new URL(window.location.href);
+        INVOICE_NUMBER_QUERY_KEYS.forEach((key) => url.searchParams.delete(key));
+        window.history.replaceState(window.history.state, "", url);
       }
     });
     return () => {

@@ -23,7 +23,7 @@ export const TEMPLATES: TemplateEntry[] = [
     {
         id: 1,
         name: "Classic",
-        description: "Logo left, large invoice title right",
+        description: "Letterhead: brand, centred logo and invoice details",
         load: () => import("./layouts/Classic"),
     },
     {
@@ -101,6 +101,19 @@ export const TEMPLATES: TemplateEntry[] = [
 ];
 
 export const DEFAULT_TEMPLATE_ID = 1;
+
+/**
+ * The templates offered in the gallery.
+ *
+ * Only Classic carries the house letterhead (brand, centred logo, invoice
+ * meta), so it is the only one offered. The rest stay registered so an invoice
+ * saved against one of them still loads and renders instead of failing.
+ */
+export const VISIBLE_TEMPLATE_IDS: readonly number[] = [DEFAULT_TEMPLATE_ID];
+
+export const VISIBLE_TEMPLATES: TemplateEntry[] = TEMPLATES.filter((t) =>
+    VISIBLE_TEMPLATE_IDS.includes(t.id)
+);
 
 export function getTemplateEntry(id: number): TemplateEntry | undefined {
     return TEMPLATES.find((t) => t.id === id);

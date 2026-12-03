@@ -3,12 +3,10 @@ import TemplateFrame, {
     type TemplateProps,
 } from "../TemplateFrame";
 import {
-    ContactFooter,
     Logo,
     ItemsTable,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -100,12 +98,10 @@ export default function Statement(props: TemplateProps) {
 
             <div className={`${scale.sectionGap} grid gap-6 sm:grid-cols-3`}>
                 <NotesBlock ctx={ctx} />
-                <PaymentBlock ctx={ctx} />
                 <SignatureBlock ctx={ctx} />
             </div>
 
             <div className="mt-auto pt-8">
-                <ContactFooter ctx={ctx} />
             </div>
         </TemplateFrame>
     );

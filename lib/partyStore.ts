@@ -60,9 +60,10 @@ function normalise(entry: unknown): SavedParty | null {
             typeof entry.id === "string" && entry.id
                 ? entry.id
                 : crypto.randomUUID(),
+        // Five fields only. Entries saved by older versions still carry
+        // `address` and `zipCode`; they are dropped here rather than migrated,
+        // so the next save writes the slimmer shape back.
         name,
-        address: str("address"),
-        zipCode: str("zipCode"),
         city: str("city"),
         country: str("country"),
         email: str("email"),

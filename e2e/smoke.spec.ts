@@ -321,7 +321,7 @@ test.describe("invoice builder", () => {
 
         // Navigating updates the URL...
         await page.locator("nav[aria-label] ol button").nth(3).click();
-        await expect(page).toHaveURL(/[?&]step=payment/);
+        await expect(page).toHaveURL(/[?&]step=summary/);
 
         // ...and a reload lands back on the same step rather than step 1.
         await page.reload();
@@ -337,7 +337,7 @@ test.describe("invoice builder", () => {
 
         // Back returns to the previous step rather than leaving the app.
         await page.goBack();
-        await expect(page).toHaveURL(/[?&]step=payment/);
+        await expect(page).toHaveURL(/[?&]step=summary/);
 
         expect(problems, `page problems:\n${problems.join("\n")}`).toEqual([]);
     });

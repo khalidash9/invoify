@@ -47,7 +47,19 @@ export type PartCtx = {
      * without needing an RTL variant of each.
      */
     dir: "ltr" | "rtl";
+    /**
+     * The official stamp to print: the user's upload if there is one,
+     * otherwise the deployment default. Empty means "print no stamp".
+     */
+    stampSrc: string;
 };
+
+/**
+ * Phone numbers and emails are Latin runs inside an RTL document. Left to the
+ * bidi algorithm, the leading "+" of "+966 5…" is a neutral character and drifts
+ * to the far end of the number. Isolating the run as LTR keeps it in place.
+ */
+const ltrIsolate: React.CSSProperties = { unicodeBidi: "isolate" };
 
 /**
  * Formats an amount in the document's locale.
@@ -137,7 +149,79 @@ export function Logo({ data, labels, plate = false }: PartCtx & { plate?: boolea
     );
 }
 
-/** Sender or receiver address block. */
+/**
+ * The letterhead: brand name and tagline at the start (the right edge in an
+ * RTL document), the uploaded logo centred, and the invoice number and dates at
+ * the end.
+ *
+ * A three-column grid rather than flex with justify-between, so the logo stays
+ * on the true centre line whatever the widths of the two text columns are.
+ */
+export function BrandHeader({
+    ctx,
+    brandName,
+    tagline,
+}: {
+    ctx: PartCtx;
+    brandName: string;
+    tagline: string;
+}) {
+    const { data, labels, theme, scale } = ctx;
+    const logo = data.details.invoiceLogo;
+
+    return (
+        <header
+            className="grid items-center gap-4"
+            style={{ gridTemplateColumns: "1fr auto 1fr" }}
+        >
+            <div className="text-start" data-edit-field="sender.name">
+                {/*
+                 * text-xl, not 2xl: on A4 each side column is ~250px once the
+                 * logo takes its 170px, and at 2xl the brand name wrapped
+                 * onto two lines in the PDF.
+                 */}
+                <div
+                    className="text-xl font-bold leading-tight"
+                    style={{ color: theme.accentColor }}
+                >
+                    {brandName}
+                </div>
+                {tagline && (
+                    <p className={`${scale.body} mt-1 text-gray-500`}>{tagline}</p>
+                )}
+            </div>
+
+            <div
+                className="flex items-center justify-center"
+                data-edit-field="details.invoiceLogo"
+            >
+                {logo ? (
+                    <img
+                        src={logo}
+                        width={170}
+                        height={88}
+                        alt={labels.logoAlt.replace("{name}", brandName)}
+                        style={{
+                            width: 170,
+                            height: 88,
+                            objectFit: "contain",
+                        }}
+                    />
+                ) : (
+                    // Holds the centre column open so the two sides do not
+                    // shift when a logo is added later.
+                    <span style={{ display: "block", width: 170, height: 88 }} />
+                )}
+            </div>
+
+            <div className="flex justify-end">
+                <DocumentMeta ctx={ctx} />
+            </div>
+        </header>
+    );
+}
+
+/** Sender or receiver block: name, city, country, email, phone. */
 export function PartyBlock({
     ctx,
     party,
@@ -171,21 +255,23 @@ export function PartyBlock({
             <address
                 className={`${scale.body} mt-1 not-italic leading-relaxed text-gray-600`}
             >
-                {party.address}
-                {party.address && <br />}
-                {[party.zipCode, party.city].filter(Boolean).join(", ")}
-                <br />
-                {party.country}
+                {[party.city, party.country]
+                    .filter(Boolean)
+                    .join(ctx.dir === "rtl" ? "، " : ", ")}
                 {party.email && (
                     <>
                         <br />
-                        {party.email}
+                        <span dir="ltr" style={ltrIsolate}>
+                            {party.email}
+                        </span>
                     </>
                 )}
                 {party.phone && (
                     <>
                         <br />
-                        {party.phone}
+                        <span dir="ltr" style={ltrIsolate}>
+                            {party.phone}
+                        </span>
                     </>
                 )}
             </address>
@@ -228,7 +314,16 @@ export function DocumentMeta({
                     }`}
                 >
                     <span className="font-medium text-gray-500">{label}:</span>
-                    <span className="tabular-nums text-gray-900">{value}</span>
+                    {/* Order numbers like ORD-2026-001 are an LTR run. */}
+                    <span
+                        className="tabular-nums text-gray-900"
+                        dir={field === "details.invoiceNumber" ? "ltr" : undefined}
+                        style={
+                            field === "details.invoiceNumber" ? ltrIsolate : undefined
+                        }
+                    >
+                        {value}
+                    </span>
                 </div>
             ))}
         </div>
@@ -419,38 +514,10 @@ export function TotalsBlock({
 
 /* ------------------------------------------------------------------ */
 
-export function PaymentBlock({ ctx }: { ctx: PartCtx }) {
-    const { data, labels, scale, locale } = ctx;
-    const pay = data.details.paymentInformation;
-    if (!pay?.bankName && !pay?.accountName && !pay?.accountNumber) return null;
-
-    return (
-        <div data-edit-field="details.paymentInformation.bankName">
-            <p
-                className={`${scale.label} font-semibold uppercase tracking-wider text-gray-500`}
-            >
-                {labels.paymentInfoHeading}
-            </p>
-            <div className={`${scale.body} mt-1 text-gray-700`}>
-                {pay?.bankName && (
-                    <p>
-                        {labels.bankName}: {pay.bankName}
-                    </p>
-                )}
-                {pay?.accountName && (
-                    <p>
-                        {labels.accountName}: {pay.accountName}
-                    </p>
-                )}
-                {pay?.accountNumber && (
-                    <p className="tabular-nums">
-                        {labels.accountNumber}: {pay.accountNumber}
-                    </p>
-                )}
-            </div>
-        </div>
-    );
-}
+/*
+ * PaymentBlock (bank details) and ContactFooter (the "for any questions about
+ * this invoice…" line) were removed: no template prints either any more.
+ */
 
 export function NotesBlock({ ctx }: { ctx: PartCtx }) {
     const { data, labels, scale, locale } = ctx;
@@ -489,8 +556,60 @@ export function NotesBlock({ ctx }: { ctx: PartCtx }) {
     );
 }
 
+/**
+ * The official stamp (الختم الرسمي).
+ *
+ * Printed on every invoice: the user's upload if there is one, otherwise the
+ * deployment default (see DEFAULT_STAMP_SRC). Sized like a real rubber stamp
+ * and object-contain, so a non-square image is not distorted.
+ */
+export function StampBlock({ ctx }: { ctx: PartCtx }) {
+    const { data, labels, scale, stampSrc } = ctx;
+    if (!stampSrc) return null;
+
+    return (
+        <div className="text-center" data-edit-field="details.stamp">
+            <p
+                className={`${scale.label} font-semibold uppercase tracking-wider text-gray-500`}
+            >
+                {labels.stamp}
+            </p>
+            <img
+                src={stampSrc}
+                width={145}
+                height={145}
+                alt={labels.stampAlt.replace("{name}", data.sender.name)}
+                style={{
+                    width: 145,
+                    height: 145,
+                    objectFit: "contain",
+                    display: "inline-block",
+                }}
+            />
+        </div>
+    );
+}
+
+/**
+ * The sign-off: the signature, if one was added, beside the official stamp.
+ *
+ * Every layout already places SignatureBlock in its closing row, so putting the
+ * stamp here gives all thirteen layouts the stamp without touching each one.
+ */
 export function SignatureBlock({ ctx }: { ctx: PartCtx }) {
-    const { data, labels, scale, locale } = ctx;
+    const hasSignature = Boolean(ctx.data.details.signature?.data);
+    if (!hasSignature && !ctx.stampSrc) return null;
+
+    return (
+        <div className="flex items-end gap-6">
+            {hasSignature && <SignatureOnly ctx={ctx} />}
+            <StampBlock ctx={ctx} />
+        </div>
+    );
+}
+
+function SignatureOnly({ ctx }: { ctx: PartCtx }) {
+    const { data, labels, scale } = ctx;
     const { details, sender } = data;
     const signature = details.signature?.data;
     if (!signature) return null;
@@ -526,15 +645,3 @@ export function SignatureBlock({ ctx }: { ctx: PartCtx }) {
     );
 }
 
-export function ContactFooter({ ctx }: { ctx: PartCtx }) {
-    const { data, labels, scale, locale } = ctx;
-    const { sender } = data;
-    return (
-        <div className={`${scale.label} text-gray-500`}>
-            <p>{labels.contactHeading}</p>
-            <p className="mt-0.5 font-medium text-gray-700">
-                {[sender.email, sender.phone].filter(Boolean).join(" · ")}
-            </p>
-        </div>
-    );
-}

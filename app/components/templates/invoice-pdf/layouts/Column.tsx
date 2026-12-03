@@ -3,13 +3,11 @@ import TemplateFrame, {
     type TemplateProps,
 } from "../TemplateFrame";
 import {
-    ContactFooter,
     DocumentMeta,
     ItemsTable,
     Logo,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -51,7 +49,6 @@ export default function Column(props: TemplateProps) {
                         heading={labels.billTo}
                     />
                     <DocumentMeta ctx={ctx} align="left" />
-                    <PaymentBlock ctx={ctx} />
                 </aside>
 
                 <div className="flex min-w-0 flex-col">
@@ -68,7 +65,6 @@ export default function Column(props: TemplateProps) {
                     </div>
 
                     <div className="mt-auto flex items-end justify-between gap-6 pt-8">
-                        <ContactFooter ctx={ctx} />
                         <SignatureBlock ctx={ctx} />
                     </div>
                 </div>

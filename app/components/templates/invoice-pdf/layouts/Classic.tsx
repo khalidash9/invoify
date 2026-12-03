@@ -3,21 +3,27 @@ import TemplateFrame, {
     type TemplateProps,
 } from "../TemplateFrame";
 import {
-    ContactFooter,
-    DocumentMeta,
+    BrandHeader,
     ItemsTable,
-    Logo,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
 
+// Variables
+import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/variables";
+
 /**
- * Classic — the original Invoify look, preserved so invoices saved against
- * template 1 keep rendering the way their author expects. Logo and sender on
- * the left, a large "Invoice" title and meta on the right.
+ * Classic — the house template, and the only one offered in the gallery.
+ *
+ * Letterhead across the top (brand at the start, logo centred, invoice number
+ * and dates at the end), then From / To side by side, the items, the totals,
+ * the notes, and the signature with the official stamp at the end.
+ *
+ * Every class here is a logical one (text-start, justify-end…), so in an RTL
+ * document the start is the right edge and the whole page mirrors without an
+ * RTL-specific variant.
  */
 export default function Classic(props: TemplateProps) {
     const ctx = templateCtx(props);
@@ -25,41 +31,32 @@ export default function Classic(props: TemplateProps) {
 
     return (
         <TemplateFrame ctx={ctx}>
-            <header className="flex items-start justify-between gap-6">
-                <div>
-                    <Logo {...ctx} />
-                    <p
-                        className="mt-2 text-lg font-semibold"
-                        style={{ color: theme.accentColor }}
-                    >
-                        {data.sender.name}
-                    </p>
-                </div>
-                <div className="text-end">
-                    <div
-                        className={`${scale.heading} font-semibold uppercase tracking-tight text-gray-900`}
-                    >
-                        {labels.invoiceNumber}
-                    </div>
-                    <p className={`${scale.body} mt-0.5 text-gray-500`}>
-                        {data.details.invoiceNumber}
-                    </p>
-                </div>
-            </header>
+            <BrandHeader ctx={ctx} brandName={BRAND_NAME} tagline={BRAND_TAGLINE} />
 
-            <div className={`${scale.sectionGap} grid gap-6 sm:grid-cols-2`}>
-                <PartyBlock ctx={ctx} field="sender" party={data.sender} heading={labels.from} />
+            <div
+                className="mt-5 h-0.5 w-full rounded"
+                style={{ backgroundColor: theme.accentColor }}
+                aria-hidden="true"
+            />
+
+            {/*
+             * Not `sm:grid-cols-2`: the PDF renders at A4 width, but the live
+             * preview can be narrow, and From / To must stay side by side in
+             * both — that is the layout the invoice is specified with.
+             */}
+            <div className={`${scale.sectionGap} grid grid-cols-2 gap-6`}>
+                <PartyBlock
+                    ctx={ctx}
+                    field="sender"
+                    party={data.sender}
+                    heading={labels.from}
+                />
                 <PartyBlock
                     ctx={ctx}
                     field="receiver"
                     party={data.receiver}
                     heading={labels.billTo}
-                    align="right"
                 />
-            </div>
-
-            <div className={scale.sectionGap}>
-                <DocumentMeta ctx={ctx} align="left" />
             </div>
 
             <div className={scale.sectionGap}>
@@ -72,13 +69,12 @@ export default function Classic(props: TemplateProps) {
                 </div>
             </div>
 
-            <div className={`${scale.sectionGap} grid gap-6 sm:grid-cols-2`}>
-                <NotesBlock ctx={ctx} />
-                <PaymentBlock ctx={ctx} />
-            </div>
-
-            <div className={`${scale.sectionGap} flex items-end justify-between gap-6`}>
-                <ContactFooter ctx={ctx} />
+            <div
+                className={`${scale.sectionGap} flex flex-wrap items-end justify-between gap-6`}
+            >
+                <div className="min-w-0 flex-1">
+                    <NotesBlock ctx={ctx} />
+                </div>
                 <SignatureBlock ctx={ctx} />
             </div>
         </TemplateFrame>

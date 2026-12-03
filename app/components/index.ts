@@ -35,7 +35,6 @@ import BillFromSection from "./invoice/form/sections/BillFromSection";
 import BillToSection from "./invoice/form/sections/BillToSection";
 import InvoiceDetails from "./invoice/form/sections/InvoiceDetails";
 import Items from "./invoice/form/sections/Items";
-import PaymentInformation from "./invoice/form/sections/PaymentInformation";
 import InvoiceSummary from "./invoice/form/sections/InvoiceSummary";
 import ImportJsonButton from "./invoice/form/sections/ImportJsonButton";
 
@@ -129,7 +128,6 @@ export {
     WizardNavigation,
     WizardStep,
     WizardProgress,
-    PaymentInformation,
     InvoiceSummary,
     CurrencySelector,
     SavedInvoicesList,

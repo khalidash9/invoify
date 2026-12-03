@@ -7,7 +7,6 @@ import {
     Logo,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -86,7 +85,6 @@ export default function Compact(props: TemplateProps) {
 
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
                 <NotesBlock ctx={ctx} />
-                <PaymentBlock ctx={ctx} />
                 <SignatureBlock ctx={ctx} />
             </div>
         </TemplateFrame>

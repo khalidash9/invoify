@@ -34,8 +34,6 @@ export type WizardStepDef = {
 
 const partyFields = (party: "sender" | "receiver") => [
     `${party}.name`,
-    `${party}.address`,
-    `${party}.zipCode`,
     `${party}.city`,
     `${party}.country`,
     `${party}.email`,
@@ -76,19 +74,10 @@ export const WIZARD_STEPS: WizardStepDef[] = [
         requiredFields: [],
         errorPaths: ["details.items"],
     },
+    // The payment-information step was removed: the wizard goes straight from
+    // line items to the summary, and no bank fields are asked for or printed.
     {
         id: 3,
-        slug: "payment",
-        labelKey: "paymentInfo",
-        requiredFields: [
-            "details.paymentInformation.bankName",
-            "details.paymentInformation.accountName",
-            "details.paymentInformation.accountNumber",
-        ],
-        errorPaths: ["details.paymentInformation"],
-    },
-    {
-        id: 4,
         slug: "summary",
         labelKey: "summary",
         requiredFields: ["details.paymentTerms"],

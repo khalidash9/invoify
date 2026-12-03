@@ -18,6 +18,44 @@ const TRAILING_DIGITS = /^(.*?)(\d+)(\D*)$/;
 
 export const FALLBACK_INVOICE_NUMBER = "INV0001";
 
+/**
+ * Query parameters that pre-fill the invoice number, so an outside system
+ * (a Notion button, a payment webhook) can open a pre-numbered invoice:
+ *
+ *   /ar?orderNumber=ORD-2026-001
+ *   /ar?invoiceNumber=SRV-105
+ *
+ * `orderNumber` wins when both are present: it is the pre-assigned order the
+ * invoice is meant to match.
+ */
+export const INVOICE_NUMBER_QUERY_KEYS = ["orderNumber", "invoiceNumber"] as const;
+
+/** Same ceiling as the schema, so a pre-filled value always validates. */
+const MAX_INVOICE_NUMBER_LENGTH = 60;
+
+/**
+ * Reads a pre-assigned invoice number from a query string.
+ *
+ * Free text on purpose — ORD-2026-001, SRV-105 and 2026/14 are all valid — but
+ * control characters are dropped and the length is capped, since this value
+ * arrives from a link anyone could have crafted. React escapes it on render,
+ * so no further sanitising is needed. Returns null when nothing usable is
+ * there.
+ */
+export function invoiceNumberFromQuery(search: string): string | null {
+    const params = new URLSearchParams(search);
+    for (const key of INVOICE_NUMBER_QUERY_KEYS) {
+        const raw = params.get(key);
+        if (!raw) continue;
+        const value = raw
+            .replace(/[\u0000-\u001f\u007f]/g, "")
+            .trim()
+            .slice(0, MAX_INVOICE_NUMBER_LENGTH);
+        if (value) return value;
+    }
+    return null;
+}
+
 export function incrementInvoiceNumber(previous: string): string {
     const match = previous.trim().match(TRAILING_DIGITS);
     if (!match) {

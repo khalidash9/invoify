@@ -3,12 +3,10 @@ import TemplateFrame, {
     type TemplateProps,
 } from "../TemplateFrame";
 import {
-    ContactFooter,
     DocumentMeta,
     ItemsTable,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -60,10 +58,8 @@ export default function Minimal(props: TemplateProps) {
                 <div className="border-t border-gray-200 pt-6">
                     <div className="grid gap-8 sm:grid-cols-3">
                         <NotesBlock ctx={ctx} />
-                        <PaymentBlock ctx={ctx} />
                         <div className="space-y-4">
                             <SignatureBlock ctx={ctx} />
-                            <ContactFooter ctx={ctx} />
                         </div>
                     </div>
                 </div>

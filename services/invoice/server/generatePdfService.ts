@@ -30,6 +30,7 @@ import { PDF_TAILWIND_CSS } from "@/lib/pdfStyles.generated";
 
 // Browser
 import { withPdfPage } from "./pdfPage";
+import { resolveDefaultStamp } from "./defaultStamp";
 import { getCachedPdf, pdfCacheKey, setCachedPdf } from "./pdfCache";
 
 // Types
@@ -81,12 +82,20 @@ export async function generatePdfService(req: NextRequest) {
          */
         const messages = await getMessages(locale);
 
+        // Only needed when the invoice has no stamp of its own.
+        const defaultStamp = body.details.stamp
+            ? undefined
+            : await resolveDefaultStamp(req.nextUrl.origin);
+
         const htmlTemplate = ReactDOMServer.renderToStaticMarkup(
             React.createElement(InvoiceTemplate, {
                 ...body,
                 labels: buildInvoiceLabels(messages),
                 // Drives Intl number/currency formatting inside the document.
                 locale,
+                // Already a data URL (or "" for none): Puppeteer renders from a
+                // string and cannot resolve a relative /stamp.png itself.
+                defaultStamp,
             })
         );
 

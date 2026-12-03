@@ -16,15 +16,15 @@
     },
     "steps": {
       "fromAndTo": {
-        "billFrom": "الفاتورة من",
-        "billTo": "الفاتورة إلى",
+        "billFrom": "من",
+        "billTo": "إلى",
         "name": "الاسم",
-        "address": "العنوان",
-        "zipCode": "الرمز البريدي",
+        "senderName": "اسم الجهة",
+        "receiverName": "اسم العميل",
         "city": "المدينة",
         "country": "الدولة",
         "email": "البريد الإلكتروني",
-        "phone": "الهاتف",
+        "phone": "رقم الجوال",
         "addCustomInput": "إضافة مدخل مخصص",
         "sender": "المرسل",
         "receiver": "المستلم"
@@ -51,14 +51,16 @@
         "addNewItem": "إضافة عنصر جديد",
         "removeItem": "إزالة العنصر"
       },
-      "paymentInfo": {
-        "heading": "معلومات الدفع",
-        "bankName": "اسم البنك",
-        "accountName": "اسم الحساب",
-        "accountNumber": "رقم الحساب"
-      },
       "summary": {
         "heading": "الملخص",
+        "stamp": {
+          "heading": "الختم الرسمي",
+          "description": "يُطبع الختم الافتراضي تلقائياً على كل فاتورة. ارفع صورة أخرى إذا أردت استبداله في هذه الفاتورة.",
+          "usingDefault": "يُستخدم الختم الافتراضي",
+          "upload": "رفع ختم مختلف",
+          "restoreDefault": "استعادة الختم الافتراضي",
+          "readError": "تعذّرت قراءة الصورة."
+        },
         "signature": {
           "heading": "التوقيع",
           "placeholder": "اضغط لإضافة التوقيع",
@@ -114,11 +116,8 @@
     "additionalNotes": "ملاحظات إضافية",
     "paymentTerms": "شروط الدفع",
     "signature": "التوقيع",
-    "paymentInfoHeading": "يرجى إرسال الدفعة إلى البيانات التالية",
-    "bankName": "البنك",
-    "accountName": "اسم الحساب",
-    "accountNumber": "رقم الحساب",
-    "contactHeading": "لأي استفسار بخصوص هذه الفاتورة، يرجى استخدام بيانات التواصل التالية:",
+    "stamp": "الختم الرسمي",
+    "stampAlt": "الختم الرسمي لـ {name}",
     "logoAlt": "شعار {name}",
     "signatureAlt": "توقيع {name}"
   }

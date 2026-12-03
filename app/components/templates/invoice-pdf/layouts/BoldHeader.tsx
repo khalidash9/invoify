@@ -3,13 +3,11 @@ import TemplateFrame, {
     type TemplateProps,
 } from "../TemplateFrame";
 import {
-    ContactFooter,
     DocumentMeta,
     ItemsTable,
     Logo,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -75,11 +73,9 @@ export default function BoldHeader(props: TemplateProps) {
 
                 <div className={`${scale.sectionGap} grid gap-6 sm:grid-cols-2`}>
                     <NotesBlock ctx={ctx} />
-                    <PaymentBlock ctx={ctx} />
                 </div>
 
                 <div className={`${scale.sectionGap} flex items-end justify-between gap-6`}>
-                    <ContactFooter ctx={ctx} />
                     <SignatureBlock ctx={ctx} />
                 </div>
             </div>

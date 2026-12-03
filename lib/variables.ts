@@ -183,13 +183,33 @@ export const SHORT_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
 };
 
 /**
+ * Invoice letterhead.
+ *
+ * Shown at the top (RTL start) of the invoice. Overridable per deployment
+ * through environment variables so the same build can serve another brand.
+ */
+export const BRAND_NAME =
+  process.env.NEXT_PUBLIC_BRAND_NAME || "خالد عبدالله للاستشارات";
+export const BRAND_TAGLINE =
+  process.env.NEXT_PUBLIC_BRAND_TAGLINE || "استشارات مهنية وأكاديمية";
+
+/**
+ * The default official stamp (الختم الرسمي), printed on every invoice unless
+ * the user uploads a replacement in the Summary step.
+ *
+ * A path under public/ or an absolute https URL. The browser preview loads it
+ * as-is; the PDF route resolves it to a data URL first, because Puppeteer
+ * renders the invoice from a string with no base URL to resolve a path against.
+ */
+export const DEFAULT_STAMP_SRC =
+  process.env.NEXT_PUBLIC_STAMP_URL || "/stamp.png";
+
+/**
  * Form defaults
  */
 export const FORM_DEFAULT_VALUES = {
   sender: {
     name: "",
-    address: "",
-    zipCode: "",
     city: "",
     country: "",
     email: "",
@@ -198,8 +218,6 @@ export const FORM_DEFAULT_VALUES = {
   },
   receiver: {
     name: "",
-    address: "",
-    zipCode: "",
     city: "",
     country: "",
     email: "",
@@ -208,6 +226,7 @@ export const FORM_DEFAULT_VALUES = {
   },
   details: {
     invoiceLogo: "",
+    stamp: "",
     invoiceNumber: "",
     invoiceDate: "",
     dueDate: "",
@@ -235,11 +254,6 @@ export const FORM_DEFAULT_VALUES = {
       cost: 0,
       costType: "amount",
     },
-    paymentInformation: {
-      bankName: "",
-      accountName: "",
-      accountNumber: "",
-    },
     additionalNotes: "",
     paymentTerms: "",
     totalAmountInWords: "",
@@ -261,8 +275,6 @@ export const FORM_DEFAULT_VALUES = {
 export const FORM_FILL_VALUES = {
   sender: {
     name: "John Doe",
-    address: "123 Main St",
-    zipCode: "12345",
     city: "Anytown",
     country: "USA",
     email: "johndoe@example.com",
@@ -270,8 +282,6 @@ export const FORM_FILL_VALUES = {
   },
   receiver: {
     name: "Jane Smith",
-    address: "456 Elm St",
-    zipCode: "54321",
     city: "Other Town",
     country: "Canada",
     email: "janesmith@example.com",
@@ -319,11 +329,6 @@ export const FORM_FILL_VALUES = {
     shippingDetails: {
       cost: 5,
       costType: "percentage",
-    },
-    paymentInformation: {
-      bankName: "Bank Inc.",
-      accountName: "John Doe",
-      accountNumber: "445566998877",
     },
     additionalNotes: "Thank you for your business",
     paymentTerms: "Net 30",

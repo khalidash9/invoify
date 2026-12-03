@@ -3,6 +3,12 @@ const withNextIntl = require("next-intl/plugin")("./i18n/request.ts");
 /** @type {import('next').NextConfig} */
 const nextConfig = {
     serverExternalPackages: ["@sparticuz/chromium", "puppeteer-core"],
+    // The PDF route reads the default official stamp from disk (see
+    // services/invoice/server/defaultStamp.ts). public/ is not bundled into
+    // serverless functions on its own, so the file is traced in explicitly.
+    outputFileTracingIncludes: {
+        "/api/invoice/generate": ["./public/stamp.png"],
+    },
     webpack: (config) => {
         config.module.rules.push({
             test: /\.map$/,

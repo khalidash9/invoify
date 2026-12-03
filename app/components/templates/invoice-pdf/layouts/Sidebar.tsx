@@ -7,7 +7,6 @@ import {
     Logo,
     NotesBlock,
     PartyBlock,
-    PaymentBlock,
     SignatureBlock,
     TotalsBlock,
 } from "../parts";
@@ -54,21 +53,21 @@ export default function Sidebar(props: TemplateProps) {
                         {data.sender.name}
                     </p>
                     <address
-                        data-edit-field="sender.address"
+                        data-edit-field="sender.city"
                         className={`${scale.body} mt-1 not-italic leading-relaxed`}
                         style={{ color: onAccent, opacity: 0.85 }}
                     >
-                        {data.sender.address}
-                        <br />
-                        {[data.sender.zipCode, data.sender.city]
+                        {[data.sender.city, data.sender.country]
                             .filter(Boolean)
-                            .join(", ")}
+                            .join(ctx.dir === "rtl" ? "، " : ", ")}
                         <br />
-                        {data.sender.country}
+                        <span dir="ltr" style={{ unicodeBidi: "isolate" }}>
+                            {data.sender.email}
+                        </span>
                         <br />
-                        {data.sender.email}
-                        <br />
-                        {data.sender.phone}
+                        <span dir="ltr" style={{ unicodeBidi: "isolate" }}>
+                            {data.sender.phone}
+                        </span>
                     </address>
 
                     {railRow(labels.invoiceNumber, data.details.invoiceNumber)}
@@ -108,7 +107,6 @@ export default function Sidebar(props: TemplateProps) {
 
                     <div className={`${scale.sectionGap} space-y-4`}>
                         <NotesBlock ctx={ctx} />
-                        <PaymentBlock ctx={ctx} />
                         <SignatureBlock ctx={ctx} />
                     </div>
                 </main>

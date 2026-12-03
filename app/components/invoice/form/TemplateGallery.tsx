@@ -36,7 +36,7 @@ import { BaseButton, DynamicInvoiceTemplate } from "@/app/components";
 
 // Template system
 import {
-    TEMPLATES,
+    VISIBLE_TEMPLATES,
     DEFAULT_TEMPLATE_ID,
     getTemplateEntry,
 } from "@/app/components/templates/invoice-pdf/registry";
@@ -706,7 +706,7 @@ const TemplateGallery = ({ variant = "field" }: TemplateGalleryProps) => {
                     {/* Gallery grid */}
                     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                            {TEMPLATES.map((template) => {
+                            {VISIBLE_TEMPLATES.map((template) => {
                                 const isSelected = template.id === activeId;
                                 return (
                                     <button

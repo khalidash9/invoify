@@ -4,7 +4,7 @@ import React, { ReactNode } from "react";
 import { DEFAULT_INVOICE_LABELS, type InvoiceTemplateExtras } from "./invoiceLabels";
 
 // Variables
-import { DEFAULT_LOCALE, dirForLocale } from "@/lib/variables";
+import { DEFAULT_LOCALE, DEFAULT_STAMP_SRC, dirForLocale } from "@/lib/variables";
 import {
     densityScale,
     fontStack,
@@ -40,7 +40,15 @@ export function templateCtx(data: TemplateProps): PartCtx {
         // Defaults to English so a template rendered without one (a gallery
         // miniature, a test) still formats money rather than throwing.
         locale: data.locale ?? DEFAULT_LOCALE,
-        dir: dirForLocale(data.locale ?? DEFAULT_LOCALE),
+        dir: data.dir ?? dirForLocale(data.locale ?? DEFAULT_LOCALE),
+        /*
+         * The user's own stamp wins. Otherwise the default: the PDF route
+         * passes it in already resolved to a data URL (an empty string if the
+         * file could not be read), and the browser preview falls back to the
+         * public path, which it can load directly.
+         */
+        stampSrc:
+            data.details?.stamp || (data.defaultStamp ?? DEFAULT_STAMP_SRC),
     };
 }
 
