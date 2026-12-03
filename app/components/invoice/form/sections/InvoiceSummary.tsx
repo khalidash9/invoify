@@ -3,7 +3,6 @@
 // Components
 import {
     Charges,
-    FormTextarea,
     SignatureModal,
     Subheading,
 } from "@/app/components";
@@ -29,12 +28,7 @@ const InvoiceSummary = () => {
                     {/* Official stamp: printed by default, replaceable here. */}
                     <StampUpload />
 
-                    {/* Additional notes. Payment terms were removed. */}
-                    <FormTextarea
-                        name="details.additionalNotes"
-                        label={_t("form.steps.summary.additionalNotes")}
-                        placeholder="Your additional notes"
-                    />
+                    {/* No notes field: the Classic invoice prints no notes section. */}
                 </div>
 
                 {/* Final charges */}

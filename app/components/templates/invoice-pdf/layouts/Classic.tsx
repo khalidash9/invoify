@@ -5,7 +5,6 @@ import TemplateFrame, {
 import {
     BrandHeader,
     ItemsTable,
-    NotesBlock,
     PartyBlock,
     SignatureBlock,
     TotalsBlock,
@@ -19,7 +18,7 @@ import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/variables";
  *
  * Letterhead across the top (brand at the start, logo centred, invoice number
  * and date at the end), then sender and client side by side, the items, the
- * totals, the notes, and the signature with the official stamp at the end.
+ * totals, and the signature with the official stamp at the end.
  *
  * Every class here is a logical one (text-start, justify-end…), so in an RTL
  * document the start is the right edge and the whole page mirrors without an
@@ -64,12 +63,11 @@ export default function Classic(props: TemplateProps) {
                 </div>
             </div>
 
-            <div
-                className={`${scale.sectionGap} flex flex-wrap items-end justify-between gap-6`}
-            >
-                <div className="min-w-0 flex-1">
-                    <NotesBlock ctx={ctx} />
-                </div>
+            {/*
+             * No notes section: the invoice ends with the signature and the
+             * official stamp. The stamp stays at the end side, as before.
+             */}
+            <div className={`${scale.sectionGap} flex justify-end`}>
                 <SignatureBlock ctx={ctx} />
             </div>
         </TemplateFrame>
