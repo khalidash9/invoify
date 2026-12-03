@@ -32,14 +32,10 @@ const Charges = () => {
     const {
         discountSwitch,
         setDiscountSwitch,
-        taxSwitch,
-        setTaxSwitch,
         shippingSwitch,
         setShippingSwitch,
         discountType,
         setDiscountType,
-        taxType,
-        setTaxType,
         shippingType,
         setShippingType,
         totalInWordsSwitch,
@@ -60,7 +56,7 @@ const Charges = () => {
     /*
      * Progressive disclosure.
      *
-     * Discount, tax and shipping used to be three always-visible switches
+     * Discount and shipping (and once tax) used to be always-visible switches
      * sitting above the totals, so every invoice paid the visual cost of three
      * options most invoices never use. They are now "+ Add …" actions that
      * reveal the input, and each revealed row can be removed again.
@@ -75,15 +71,7 @@ const Charges = () => {
             type: discountType,
             setType: setDiscountType,
         },
-        {
-            key: "tax",
-            label: _t("form.steps.summary.tax"),
-            on: taxSwitch,
-            setOn: setTaxSwitch,
-            name: "details.taxDetails.amount",
-            type: taxType,
-            setType: setTaxType,
-        },
+        // No tax option: tax was removed from the invoice and from the total.
         {
             key: "shipping",
             label: _t("form.steps.summary.shipping"),

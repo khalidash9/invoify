@@ -86,9 +86,8 @@ export const ChargesContextProvider = ({ children }: ChargesContextProps) => {
     const [discountSwitch, setDiscountSwitch] = useState<boolean>(
         discount?.amount ? true : false
     );
-    const [taxSwitch, setTaxSwitch] = useState<boolean>(
-        tax?.amount ? true : false
-    );
+    // Always off: the tax option was removed (see calculateTotal).
+    const [taxSwitch, setTaxSwitch] = useState<boolean>(false);
     const [shippingSwitch, setShippingSwitch] = useState<boolean>(
         shipping?.cost ? true : false
     );
@@ -112,9 +111,12 @@ export const ChargesContextProvider = ({ children }: ChargesContextProps) => {
             setDiscountSwitch(true);
         }
 
-        if (tax?.amount) {
-            setTaxSwitch(true);
-        }
+        /*
+         * Tax is never switched back on, even for an invoice saved with one:
+         * the tax option is gone from the form, so a switched-on tax could not
+         * be removed. Left off, the effect below zeroes taxDetails.amount and
+         * the total is recomputed without it.
+         */
 
         if (shipping?.cost) {
             setShippingSwitch(true);
@@ -181,7 +183,7 @@ export const ChargesContextProvider = ({ children }: ChargesContextProps) => {
         const shippingCost: number = parseFloat(shipping!.cost.toString());
 
         let discountAmountType: string = "amount";
-        let taxAmountType: string = "amount";
+        const taxAmountType: string = "amount";
         let shippingCostType: string = "amount";
 
         let total: number = totalSum;
@@ -197,15 +199,14 @@ export const ChargesContextProvider = ({ children }: ChargesContextProps) => {
             setValue("details.discountDetails.amount", discountAmount);
         }
 
-        if (!isNaN(taxAmount)) {
-            if (taxType == "amount") {
-                total += taxAmount;
-                taxAmountType = "amount";
-            } else {
-                total += total * (taxAmount / 100);
-                taxAmountType = "percentage";
-            }
-            setValue("details.taxDetails.amount", taxAmount);
+        /*
+         * Tax was removed from the invoice, so it never adds to the total. An
+         * invoice saved with a tax still carries taxDetails.amount; it is
+         * cleared here (once — the next run sees 0 and does nothing), so the
+         * total the form shows and the total the PDF prints agree.
+         */
+        if (!isNaN(taxAmount) && taxAmount !== 0) {
+            setValue("details.taxDetails.amount", 0);
         }
 
         if (!isNaN(shippingCost)) {

@@ -150,8 +150,16 @@ export function Logo({ data, labels, plate = false }: PartCtx & { plate?: boolea
 }
 
 /**
+ * Letterhead logo box. The image is fitted inside it with object-fit: contain,
+ * so any aspect ratio keeps its proportions. Raised from 170×88 so the logo
+ * reads as the centre of the letterhead.
+ */
+const LOGO_WIDTH = 210;
+const LOGO_HEIGHT = 110;
+
+/**
  * The letterhead: brand name and tagline at the start (the right edge in an
- * RTL document), the uploaded logo centred, and the invoice number and dates at
+ * RTL document), the uploaded logo centred, and the invoice number and date at
  * the end.
  *
  * A three-column grid rather than flex with justify-between, so the logo stays
@@ -176,9 +184,9 @@ export function BrandHeader({
         >
             <div className="text-start" data-edit-field="sender.name">
                 {/*
-                 * text-xl, not 2xl: on A4 each side column is ~250px once the
-                 * logo takes its 170px, and at 2xl the brand name wrapped
-                 * onto two lines in the PDF.
+                 * text-xl, not 2xl: on A4 each side column is ~230px once the
+                 * logo takes its LOGO_WIDTH, and at 2xl the brand name
+                 * wrapped onto two lines in the PDF.
                  */}
                 <div
                     className="text-xl font-bold leading-tight"
@@ -198,19 +206,25 @@ export function BrandHeader({
                 {logo ? (
                     <img
                         src={logo}
-                        width={170}
-                        height={88}
+                        width={LOGO_WIDTH}
+                        height={LOGO_HEIGHT}
                         alt={labels.logoAlt.replace("{name}", brandName)}
                         style={{
-                            width: 170,
-                            height: 88,
+                            width: LOGO_WIDTH,
+                            height: LOGO_HEIGHT,
                             objectFit: "contain",
                         }}
                     />
                 ) : (
                     // Holds the centre column open so the two sides do not
                     // shift when a logo is added later.
-                    <span style={{ display: "block", width: 170, height: 88 }} />
+                    <span
+                        style={{
+                            display: "block",
+                            width: LOGO_WIDTH,
+                            height: LOGO_HEIGHT,
+                        }}
+                    />
                 )}
             </div>
 
@@ -236,7 +250,7 @@ export function PartyBlock({
     /** Which party this is, for click-to-edit. */
     field?: "sender" | "receiver";
 }) {
-    const { scale, locale } = ctx;
+    const { scale } = ctx;
     return (
         <div
             className={align === "right" ? "text-end" : ""}
@@ -286,7 +300,10 @@ export function PartyBlock({
     );
 }
 
-/** Invoice number and the two dates, as label/value rows. */
+/**
+ * Invoice number and invoice date, as label/value rows. The due date is no
+ * longer printed: these invoices are payable on issue.
+ */
 export function DocumentMeta({
     ctx,
     align = "right",
@@ -300,7 +317,6 @@ export function DocumentMeta({
     const rows: [string, string, string][] = [
         [labels.invoiceNumber, details.invoiceNumber, "details.invoiceNumber"],
         [labels.invoiceDate, formatDate(details.invoiceDate, locale), "details.invoiceDate"],
-        [labels.dueDate, formatDate(details.dueDate, locale), "details.dueDate"],
     ];
 
     return (
@@ -453,14 +469,8 @@ export function TotalsBlock({
                 : `- ${details.discountDetails.amount}%`,
         ]);
     }
-    if (details.taxDetails?.amount) {
-        rows.push([
-            labels.tax,
-            details.taxDetails.amountType === "amount"
-                ? `+ ${money(details.taxDetails.amount, details.currency, locale)}`
-                : `+ ${details.taxDetails.amount}%`,
-        ]);
-    }
+    // No tax row: tax was removed from the form and from the total, so an old
+    // saved invoice that still carries taxDetails prints without it.
     if (details.shippingDetails?.cost) {
         rows.push([
             labels.shipping,
@@ -519,25 +529,17 @@ export function TotalsBlock({
  * this invoice…" line) were removed: no template prints either any more.
  */
 
+/**
+ * Additional notes. Payment terms used to print above them; they were removed
+ * from the form and the invoice, so an old saved invoice's terms are ignored.
+ */
 export function NotesBlock({ ctx }: { ctx: PartCtx }) {
-    const { data, labels, scale, locale } = ctx;
+    const { data, labels, scale } = ctx;
     const { details } = data;
-    if (!details.additionalNotes && !details.paymentTerms) return null;
+    if (!details.additionalNotes) return null;
 
     return (
         <div className="space-y-2">
-            {details.paymentTerms && (
-                <div data-edit-field="details.paymentTerms">
-                    <p
-                        className={`${scale.label} font-semibold uppercase tracking-wider text-gray-500`}
-                    >
-                        {labels.paymentTerms}
-                    </p>
-                    <p className={`${scale.body} text-gray-700`}>
-                        {details.paymentTerms}
-                    </p>
-                </div>
-            )}
             {details.additionalNotes && (
                 <div data-edit-field="details.additionalNotes">
                     <p

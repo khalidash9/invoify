@@ -302,11 +302,11 @@ test.describe("invoice builder", () => {
         const dialog = page.getByRole("dialog");
         await expect(dialog).toBeVisible();
 
-        // 13 layouts, each a pressable card.
+        // One layout, Classic, as a pressable card.
         const cards = dialog.locator('button[aria-pressed]').filter({ hasText: /./ });
         await expect(cards.first()).toBeVisible();
 
-        await dialog.getByText("Sidebar", { exact: true }).click();
+        await dialog.getByText("Classic", { exact: true }).click();
         await expect(dialog).toBeHidden();
 
         await page.waitForTimeout(500);
@@ -586,8 +586,11 @@ test.describe("invoice builder", () => {
         expect(bodyA.equals(bodyB)).toBe(false);
     });
 
-    test("every template renders a single A4 page", async ({ request }) => {
-        // 13 layouts; each must produce a valid, single-page A4 document.
+    test("the template, and removed template ids, render a single A4 page", async ({
+        request,
+    }) => {
+        // Classic (1), plus ids 2-13 that saved invoices may still carry: the
+        // registry maps those to Classic, so every one must still render.
         for (let id = 1; id <= 13; id++) {
             const res = await request.post("/api/invoice/generate?locale=en", {
                 data: {
@@ -905,24 +908,17 @@ test.describe("invoice builder", () => {
         expect(problems, `page problems:\n${problems.join("\n")}`).toEqual([]);
     });
 
-    test("payment term presets fill the field", async ({ page }) => {
-        const problems: string[] = [];
-        collectProblems(page, problems);
-
+    test("payment terms, due date and tax are no longer asked for", async ({
+        page,
+    }) => {
         await seedDraft(page);
         await page.goto("/en?step=summary");
 
-        const terms = page.locator('textarea[name="details.paymentTerms"]');
-        await expect(terms).toBeVisible();
+        await expect(page.locator('textarea[name="details.paymentTerms"]')).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Tax" })).toHaveCount(0);
 
-        await page.getByRole("button", { name: "Net 60", exact: true }).click();
-        await expect(terms).toHaveValue("Net 60");
-
-        // Still free text underneath.
-        await terms.fill("Payable in 45 days");
-        await expect(terms).toHaveValue("Payable in 45 days");
-
-        expect(problems, `page problems:\n${problems.join("\n")}`).toEqual([]);
+        await page.goto("/en?step=details");
+        await expect(page.locator('[name="details.dueDate"]')).toHaveCount(0);
     });
 
     test("the autosave indicator reports a saved draft", async ({ page }) => {

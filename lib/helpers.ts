@@ -175,7 +175,8 @@ const isDataUrl = (str: string) => str.startsWith("data:");
  * templates for a picker.
  *
  * @param {number} templateId - The ID of the invoice template.
- * @returns A promise resolving to the template component, or null if unknown.
+ * @returns A promise resolving to the template component (Classic for an id
+ * that is no longer registered), or null if the import fails.
  */
 const getInvoiceTemplate = async (templateId: number) => {
     const { getTemplateEntry } = await import(

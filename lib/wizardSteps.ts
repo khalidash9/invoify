@@ -55,13 +55,11 @@ export const WIZARD_STEPS: WizardStepDef[] = [
         requiredFields: [
             "details.invoiceNumber",
             "details.invoiceDate",
-            "details.dueDate",
             "details.currency",
         ],
         errorPaths: [
             "details.invoiceNumber",
             "details.invoiceDate",
-            "details.dueDate",
             "details.currency",
         ],
     },
@@ -80,13 +78,13 @@ export const WIZARD_STEPS: WizardStepDef[] = [
         id: 3,
         slug: "summary",
         labelKey: "summary",
-        requiredFields: ["details.paymentTerms"],
+        // Nothing here is required any more: payment terms and tax were
+        // removed, and notes, signature and stamp are all optional.
+        requiredFields: [],
         errorPaths: [
-            "details.paymentTerms",
             "details.subTotal",
             "details.totalAmount",
             "details.discountDetails.amount",
-            "details.taxDetails.amount",
             "details.shippingDetails.cost",
         ],
     },

@@ -198,7 +198,20 @@ const InvoiceDetailsSchema = z.object({
         .min(1, { message: "Must be at least 1 character" })
         .max(60, { message: "Must be at most 60 characters" }),
     invoiceDate: fieldValidators.date,
-    dueDate: fieldValidators.date,
+    /**
+     * No longer asked for or printed. Still accepted, so invoices saved with a
+     * due date keep loading; an empty, missing or unparseable value is dropped
+     * rather than failing validation.
+     */
+    dueDate: z.preprocess(
+        (value) =>
+            value === "" ||
+            value == null ||
+            (value instanceof Date && Number.isNaN(value.getTime()))
+                ? undefined
+                : value,
+        fieldValidators.date.optional()
+    ),
     purchaseOrderNumber: fieldValidators.stringOptional,
     currency: fieldValidators.string,
     language: fieldValidators.string,
@@ -211,7 +224,8 @@ const InvoiceDetailsSchema = z.object({
     totalAmount: fieldValidators.nonNegativeNumber,
     totalAmountInWords: fieldValidators.string,
     additionalNotes: fieldValidators.stringOptional,
-    paymentTerms: fieldValidators.stringMin1,
+    // Removed from the form and the invoice; optional so old saves still load.
+    paymentTerms: fieldValidators.stringOptional,
     signature: SignatureSchema.optional(),
     updatedAt: fieldValidators.stringOptional,
     pdfTemplate: z.number(),

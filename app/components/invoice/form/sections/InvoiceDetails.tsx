@@ -68,10 +68,7 @@ const InvoiceDetails = () => {
                         label={_t("form.steps.invoiceDetails.issuedDate")}
                     />
 
-                    <DatePickerFormField
-                        name="details.dueDate"
-                        label={_t("form.steps.invoiceDetails.dueDate")}
-                    />
+                    {/* No due date: it is neither asked for nor printed. */}
 
                     <CurrencySelector
                         name="details.currency"

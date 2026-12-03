@@ -4,7 +4,6 @@
 import {
     Charges,
     FormTextarea,
-    PaymentTermPresets,
     SignatureModal,
     Subheading,
 } from "@/app/components";
@@ -30,26 +29,12 @@ const InvoiceSummary = () => {
                     {/* Official stamp: printed by default, replaceable here. */}
                     <StampUpload />
 
-                    {/* Additional notes & Payment terms */}
+                    {/* Additional notes. Payment terms were removed. */}
                     <FormTextarea
                         name="details.additionalNotes"
                         label={_t("form.steps.summary.additionalNotes")}
                         placeholder="Your additional notes"
                     />
-                    <div className="flex flex-col gap-2">
-                        <FormTextarea
-                            name="details.paymentTerms"
-                            label={_t("form.steps.summary.paymentTerms")}
-                            placeholder="Ex: Net 30"
-                        />
-                        {/*
-                         * Presets fill the field above rather than replacing
-                         * it — the terms stay free text, they are just no
-                         * longer something you have to type from memory in
-                         * whatever language you happen to be working in.
-                         */}
-                        <PaymentTermPresets />
-                    </div>
                 </div>
 
                 {/* Final charges */}

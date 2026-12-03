@@ -318,7 +318,7 @@ export const FORM_FILL_VALUES = {
     currency: "USD",
     language: "English",
     taxDetails: {
-      amount: 15,
+      amount: 0,
       amountType: "percentage",
       taxID: "987654321",
     },

@@ -15,11 +15,11 @@ import {
 import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/variables";
 
 /**
- * Classic — the house template, and the only one offered in the gallery.
+ * Classic — the house template, and the only template the app has.
  *
  * Letterhead across the top (brand at the start, logo centred, invoice number
- * and dates at the end), then From / To side by side, the items, the totals,
- * the notes, and the signature with the official stamp at the end.
+ * and date at the end), then sender and client side by side, the items, the
+ * totals, the notes, and the signature with the official stamp at the end.
  *
  * Every class here is a logical one (text-start, justify-end…), so in an RTL
  * document the start is the right edge and the whole page mirrors without an
@@ -27,7 +27,7 @@ import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/variables";
  */
 export default function Classic(props: TemplateProps) {
     const ctx = templateCtx(props);
-    const { data, labels, theme, scale } = ctx;
+    const { data, theme, scale } = ctx;
 
     return (
         <TemplateFrame ctx={ctx}>
@@ -44,19 +44,14 @@ export default function Classic(props: TemplateProps) {
              * preview can be narrow, and From / To must stay side by side in
              * both — that is the layout the invoice is specified with.
              */}
+            {/*
+             * No "From" / "To" headings: the sender sits under the brand on the
+             * start side and the client opposite, which already says who is
+             * who. PartyBlock prints a heading only when one is passed.
+             */}
             <div className={`${scale.sectionGap} grid grid-cols-2 gap-6`}>
-                <PartyBlock
-                    ctx={ctx}
-                    field="sender"
-                    party={data.sender}
-                    heading={labels.from}
-                />
-                <PartyBlock
-                    ctx={ctx}
-                    field="receiver"
-                    party={data.receiver}
-                    heading={labels.billTo}
-                />
+                <PartyBlock ctx={ctx} field="sender" party={data.sender} />
+                <PartyBlock ctx={ctx} field="receiver" party={data.receiver} />
             </div>
 
             <div className={scale.sectionGap}>

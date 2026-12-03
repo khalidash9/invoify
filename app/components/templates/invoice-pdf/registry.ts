@@ -9,8 +9,10 @@ import type { TemplateProps } from "./TemplateFrame";
  * into a module path meant an unknown id failed at import time and silently
  * returned null, and it gave no way to list the templates for a picker.
  *
- * Ids 1 and 2 keep their original layouts so invoices saved before this change
- * still render the way their author left them.
+ * Classic is the only template. The other twelve layouts were removed once
+ * Classic was adopted as the house invoice. Invoices saved against one of them
+ * still carry its id (2–13); `getTemplateEntry` maps any unknown id to Classic,
+ * so those invoices load and render instead of failing.
  */
 export type TemplateEntry = {
     id: number;
@@ -19,102 +21,29 @@ export type TemplateEntry = {
     load: () => Promise<{ default: ComponentType<TemplateProps> }>;
 };
 
+export const DEFAULT_TEMPLATE_ID = 1;
+
 export const TEMPLATES: TemplateEntry[] = [
     {
-        id: 1,
+        id: DEFAULT_TEMPLATE_ID,
         name: "Classic",
         description: "Letterhead: brand, centred logo and invoice details",
         load: () => import("./layouts/Classic"),
     },
-    {
-        id: 2,
-        name: "Modern",
-        description: "Stacked header over a full-width accent rule",
-        load: () => import("./layouts/Modern"),
-    },
-    {
-        id: 3,
-        name: "Sidebar",
-        description: "Full-height accent rail carries the details",
-        load: () => import("./layouts/Sidebar"),
-    },
-    {
-        id: 4,
-        name: "Bold Header",
-        description: "Full-bleed colour band across the top",
-        load: () => import("./layouts/BoldHeader"),
-    },
-    {
-        id: 5,
-        name: "Minimal",
-        description: "No rules, fills or logo — whitespace does the work",
-        load: () => import("./layouts/Minimal"),
-    },
-    {
-        id: 6,
-        name: "Letterhead",
-        description: "Centred masthead, formal and symmetrical",
-        load: () => import("./layouts/Letterhead"),
-    },
-    {
-        id: 7,
-        name: "Compact",
-        description: "Tight receipt-style sheet for short invoices",
-        load: () => import("./layouts/Compact"),
-    },
-    {
-        id: 8,
-        name: "Two-Tone",
-        description: "Soft tinted bands behind header and totals",
-        load: () => import("./layouts/TwoTone"),
-    },
-    {
-        id: 9,
-        name: "Bordered",
-        description: "Ruled frame throughout, official-form feel",
-        load: () => import("./layouts/Bordered"),
-    },
-    {
-        id: 10,
-        name: "Left Rail",
-        description: "Thin accent stripe, editorial spacing",
-        load: () => import("./layouts/LeftRail"),
-    },
-    {
-        id: 11,
-        name: "Statement",
-        description: "Summary strip of key figures up front",
-        load: () => import("./layouts/Statement"),
-    },
-    {
-        id: 12,
-        name: "Corner",
-        description: "Amount due stamped in the top corner",
-        load: () => import("./layouts/Corner"),
-    },
-    {
-        id: 13,
-        name: "Column",
-        description: "Metadata column beside the items, spec-sheet style",
-        load: () => import("./layouts/Column"),
-    },
 ];
 
-export const DEFAULT_TEMPLATE_ID = 1;
+/** The templates offered in the gallery: all of them, which is Classic. */
+export const VISIBLE_TEMPLATE_IDS: readonly number[] = TEMPLATES.map((t) => t.id);
+
+export const VISIBLE_TEMPLATES: TemplateEntry[] = TEMPLATES;
 
 /**
- * The templates offered in the gallery.
- *
- * Only Classic carries the house letterhead (brand, centred logo, invoice
- * meta), so it is the only one offered. The rest stay registered so an invoice
- * saved against one of them still loads and renders instead of failing.
+ * The template for an id, falling back to Classic for any id that is no
+ * longer registered (an invoice saved against a removed layout).
  */
-export const VISIBLE_TEMPLATE_IDS: readonly number[] = [DEFAULT_TEMPLATE_ID];
-
-export const VISIBLE_TEMPLATES: TemplateEntry[] = TEMPLATES.filter((t) =>
-    VISIBLE_TEMPLATE_IDS.includes(t.id)
-);
-
-export function getTemplateEntry(id: number): TemplateEntry | undefined {
-    return TEMPLATES.find((t) => t.id === id);
+export function getTemplateEntry(id: number): TemplateEntry {
+    return (
+        TEMPLATES.find((t) => t.id === id) ??
+        TEMPLATES.find((t) => t.id === DEFAULT_TEMPLATE_ID)!
+    );
 }
