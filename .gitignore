@@ -24,8 +24,11 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# local env files
-.env*.local
+# local env files. Real secrets live in these and must never be committed;
+# .env.example (placeholders only) is the tracked template.
+.env
+.env.*
+!.env.example
 
 # vercel
 .vercel
