@@ -3,6 +3,9 @@
  * An in-memory fake of the parts of the Notion API the registry and the archive
  * call: databases.retrieve, dataSources.query (property filters, created_time
  * sorting, pagination), pages.create and pages.update, blocks.children.list.
+ * The filters it knows are the ones the code uses: title/number/select/checkbox
+ * equals, rich_text equals/contains/starts_with/is_empty, url is_empty and
+ * date on_or_after; any other shape throws so a new one cannot pass unnoticed.
  * Shared by the offline test scripts. No network, no credentials.
  */
 
@@ -72,9 +75,19 @@ function matches(page: FakePage, filter: Json | undefined): boolean {
     if (filter.title) return textOfProp(prop) === filter.title.equals;
     if (filter.rich_text) {
         const value = textOfProp(prop);
-        return "equals" in filter.rich_text
-            ? value === filter.rich_text.equals
-            : value === "";
+        const rule = filter.rich_text;
+        if ("equals" in rule) return value === rule.equals;
+        if ("starts_with" in rule) return value.startsWith(rule.starts_with);
+        if ("contains" in rule) return value.includes(rule.contains);
+        return value === "";
+    }
+    if (filter.date) {
+        const start: string | undefined = prop?.date?.start;
+        if (!start) return false;
+        if ("on_or_after" in filter.date) {
+            return Date.parse(start) >= Date.parse(filter.date.on_or_after);
+        }
+        throw new Error("fake: unsupported date filter");
     }
     if (filter.url) return textOfProp(prop) === "";
     if (filter.number) return (prop?.number ?? null) === filter.number.equals;

@@ -203,6 +203,9 @@ async function main() {
         if (!match) throw new Error("no confirm link in the mail");
         return match[0];
     }
+    /** Every confirm link in a mail's plain-text part, in the order listed. */
+    const linksOf = (mail: Mail): string[] =>
+        mail.text.match(/https:\/\/\S+\/api\/payments\/confirm\?\S+/g) ?? [];
     const pathOf = (link: string) => {
         const url = new URL(link);
         return `${url.pathname}${url.search}`;
@@ -1166,9 +1169,13 @@ async function main() {
     console.log("\nSMS path: now sets مدفوع ومؤكد through the same function");
     {
         await syncPost(
-            order("ORD-S1", "P10", { Name: "سلمى", Phone: "0500000031" })
+            order("ORD-S1", "P10", {
+                Name: "سلمى العتيبي",
+                Phone: "0500000031",
+            })
         );
         const mail = outbox[outbox.length - 1];
+        const mailsBefore = outbox.length;
         const sms = [
             "حوالة داخلية واردة بـSR 99",
             "لـ6812",
@@ -1179,6 +1186,11 @@ async function main() {
         const page = fake.order("ORD-S1");
         check("status", result.status, 200);
         check("settled", result.body.orderNumber, "ORD-S1");
+        check(
+            "a settled SMS sends the owner no review mail",
+            outbox.length,
+            mailsBefore
+        );
         check("payment status", prop(page, "حالة الدفع"), "مدفوع ومؤكد");
         check(
             "reference",
@@ -1199,14 +1211,14 @@ async function main() {
         check(
             "the archive has the SMS text",
             JSON.stringify(
-                fake.childPagesTitled("ORD-S1 - سلمى")[0].children
+                fake.childPagesTitled("ORD-S1 - سلمى العتيبي")[0].children
             ).includes("نص رسالة البنك"),
             true
         );
         check(
             "archive path",
             result.body.archivePath,
-            `سجل العملاء/فواتير العملاء/${year}/${month}/ORD-S1 - سلمى`
+            `سجل العملاء/فواتير العملاء/${year}/${month}/ORD-S1 - سلمى العتيبي`
         );
 
         const again = await smsPost(sms);
@@ -1239,7 +1251,7 @@ async function main() {
     {
         process.env.AUTO_CONFIRM_MAX_AMOUNT = "100";
         await syncPost(
-            order("ORD-P1", "P8", { Name: "بدر", Phone: "0500000041" })
+            order("ORD-P1", "P8", { Name: "بدر الشهري", Phone: "0500000041" })
         );
         const mail = outbox[outbox.length - 1];
         const sms = [
@@ -1256,6 +1268,32 @@ async function main() {
             "status is awaiting the owner",
             prop(fake.order("ORD-P1"), "حالة الدفع"),
             "بانتظار تأكيد المالك"
+        );
+        const review = outbox[outbox.length - 1];
+        check(
+            "the reply says the owner was emailed",
+            parked.body.emailSent,
+            true
+        );
+        check(
+            "the owner is emailed about it",
+            review.subject,
+            "حوالة تحتاج مراجعتك"
+        );
+        check(
+            "... the reason is the amount cap",
+            review.html.includes("المبلغ أعلى من حد التأكيد التلقائي"),
+            true
+        );
+        check(
+            "... it lists the parked order, with one button",
+            review.html.includes("ORD-P1") && linksOf(review).length === 1,
+            true
+        );
+        check(
+            "... whose link shows the confirm form",
+            (await confirmGet(pathOf(linkOf(review)))).html.includes("<form"),
+            true
         );
         const get = await confirmGet(pathOf(linkOf(mail)));
         check(
@@ -1285,6 +1323,588 @@ async function main() {
                 "بانتظار تأكيد المالك"
             ),
             true
+        );
+    }
+
+    // =========================================================================
+    // A bank SMS that does not settle an order by itself is left for the owner,
+    // who gets one email with the candidate orders and a button for each.
+    const REVIEW_SUBJECT = "حوالة تحتاج مراجعتك";
+    const BUTTON = `${String.fromCodePoint(0x2705)} هذا الطلب`;
+    const countOf = (text: string, part: string) => text.split(part).length - 1;
+    const bankSms = (amount: string, name: string, time: string) =>
+        [
+            `حوالة داخلية واردة بـSR ${amount}`,
+            "لـ6812",
+            `من5553;${name}`,
+            time,
+        ].join("\n");
+    const notesOf = (orderId: string) => prop(fake.order(orderId), "ملاحظات");
+    const untouched = (orderId: string) =>
+        prop(fake.order(orderId), "رابط الفاتورة") === "" &&
+        prop(fake.order(orderId), "مرجع إثبات الدفع") === "" &&
+        prop(fake.order(orderId), "حالة الدفع") === "بانتظار التحويل البنكي" &&
+        !notesOf(orderId).includes("SMS-");
+
+    console.log(
+        "\nTransfer email: one shared word leaves the SMS for the owner"
+    );
+    {
+        await syncPost(
+            order("ORD-R1", "P9", {
+                Name: "ريم عبد الله الشمري",
+                Phone: "0500000051",
+            })
+        );
+        await syncPost(
+            order("ORD-R2", "P9", { Name: "سارة المطيري", Phone: "0500000052" })
+        );
+        const before = outbox.length;
+        const sms = bankSms("299", "ريم", "26/12/20 10:00");
+        const ref = smsRef(normalizeSmsText(sms));
+        const result = await smsPost(sms);
+        check("status", result.status, 200);
+        check("left for the owner", result.body.needsOwnerReview, true);
+        check("not settled", result.body.success, false);
+        check("emailSent", result.body.emailSent, true);
+        check("one mail", outbox.length, before + 1);
+
+        const mail = outbox[outbox.length - 1];
+        check("to the owner", mail.to, OWNER);
+        check("subject", mail.subject, REVIEW_SUBJECT);
+        check(
+            "right to left",
+            mail.html.includes('<html lang="ar" dir="rtl">'),
+            true
+        );
+        check("the amount", mail.html.includes("299 ريال"), true);
+        check("the sender as written", mail.html.includes(">ريم<"), true);
+        check(
+            "the SMS time in Riyadh time",
+            mail.html.includes("2026-12-20 10:00 (توقيت الرياض)"),
+            true
+        );
+        check(
+            "the reason",
+            mail.html.includes(
+                "لا يوجد طلب مفتوح بنفس المبلغ يطابق اسم المحوِّل"
+            ),
+            true
+        );
+        check(
+            "both open orders of that amount are listed",
+            mail.html.includes("ORD-R1") && mail.html.includes("ORD-R2"),
+            true
+        );
+        check(
+            "the likelier one first",
+            mail.html.indexOf("ORD-R1") < mail.html.indexOf("ORD-R2"),
+            true
+        );
+        check(
+            "with their customer names",
+            mail.html.includes("ريم عبد الله الشمري") &&
+                mail.html.includes("سارة المطيري"),
+            true
+        );
+        check("and the service", mail.html.includes("الخدمة"), true);
+        check("one button per order", countOf(mail.html, BUTTON), 2);
+        check("... and a link in the plain-text part", linksOf(mail).length, 2);
+        check(
+            "no order was changed",
+            untouched("ORD-R1") && untouched("ORD-R2"),
+            true
+        );
+
+        check(
+            "one review folder",
+            fake.childPagesTitled("حوالات للمراجعة").length,
+            1
+        );
+        const markers = fake.childPagesTitled(ref);
+        check("one review page for this SMS", markers.length, 1);
+        const markerText = JSON.stringify(markers[0].children);
+        check(
+            "... with no sender name and no SMS text",
+            markerText.includes("ريم") || markerText.includes("SR 299"),
+            false
+        );
+
+        const again = await smsPost(sms);
+        check(
+            "the same SMS again: still left",
+            again.body.needsOwnerReview,
+            true
+        );
+        check("... no second mail", outbox.length, before + 1);
+        check("... the reply says none was sent", again.body.emailSent, false);
+        check(
+            "... still one review page",
+            fake.childPagesTitled(ref).length,
+            1
+        );
+
+        const links = linksOf(mail);
+        check(
+            "the first button is for ORD-R1",
+            paramsOf(links[0]).get("o"),
+            "ORD-R1"
+        );
+        check(
+            "the second is for ORD-R2",
+            paramsOf(links[1]).get("o"),
+            "ORD-R2"
+        );
+        const get = await confirmGet(pathOf(links[0]));
+        check(
+            "a button shows the confirm form",
+            get.html.includes("<form"),
+            true
+        );
+        const post = await confirmPost(formOf(links[0]));
+        check(
+            "pressing it settles that order",
+            post.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check(
+            "... by hand",
+            prop(fake.order("ORD-R1"), "مرجع إثبات الدفع"),
+            "MANUAL-ORD-R1"
+        );
+        check("... and only that one", untouched("ORD-R2"), true);
+
+        // a sender name with markup is shown as text
+        const nasty = await smsPost(
+            bankSms(
+                "299",
+                'ريم <script>alert(1)</script> & "y" z',
+                "26/12/20 11:00"
+            )
+        );
+        const nastyMail = outbox[outbox.length - 1];
+        check("markup in the name: mailed", nasty.body.emailSent, true);
+        check("... no script tag", nastyMail.html.includes("<script>"), false);
+        check(
+            "... shown as text",
+            nastyMail.html.includes("&lt;script&gt;alert(1)&lt;/script&gt;") &&
+                nastyMail.html.includes("&amp; &quot;y&quot; z"),
+            true
+        );
+    }
+
+    console.log("\nTransfer email: an empty sender, or only an account number");
+    {
+        await syncPost(
+            order("ORD-R3", "labor-consulting-individuals", {
+                Name: "نوف القحطاني",
+                Phone: "0500000053",
+            })
+        );
+        const before = outbox.length;
+        const empty = await smsPost(bankSms("490", "", "26/12/21 10:00"));
+        const account = await smsPost(
+            [
+                "حوالة داخلية واردة",
+                "مبلغ:SAR 490",
+                "الى:6812",
+                "من:9753",
+                "في:26-12-21 10:30",
+            ].join("\n")
+        );
+        check(
+            "empty name: left for the owner",
+            empty.body.needsOwnerReview,
+            true
+        );
+        check(
+            "account number: left for the owner",
+            account.body.needsOwnerReview,
+            true
+        );
+        check("one mail for each SMS", outbox.length, before + 2);
+        for (const mail of outbox.slice(before)) {
+            check("shown as not given", mail.html.includes("غير مذكور"), true);
+            check(
+                "the reason is the missing name",
+                mail.html.includes("لا يوجد اسم محوِّل في الرسالة"),
+                true
+            );
+            check(
+                "the open order is listed with its button",
+                mail.html.includes("ORD-R3") && linksOf(mail).length === 1,
+                true
+            );
+        }
+        check("ORD-R3 is untouched", untouched("ORD-R3"), true);
+    }
+
+    console.log("\nTransfer email: a relative's name");
+    {
+        await syncPost(
+            order("ORD-R4", "achievement-compass", {
+                Name: "منيرة الدوسري",
+                Phone: "0500000054",
+            })
+        );
+        const before = outbox.length;
+        const result = await smsPost(
+            bankSms("1190", "سلطان الدوسري", "26/12/22 10:00")
+        );
+        const mail = outbox[outbox.length - 1];
+        check("left for the owner", result.body.needsOwnerReview, true);
+        check("not settled", result.body.success, false);
+        check("one mail", outbox.length, before + 1);
+        check(
+            "the sender as written",
+            mail.html.includes("سلطان الدوسري"),
+            true
+        );
+        check(
+            "the order is listed with its button",
+            mail.html.includes("ORD-R4") && linksOf(mail).length === 1,
+            true
+        );
+        check("ORD-R4 is untouched", untouched("ORD-R4"), true);
+    }
+
+    console.log("\nTransfer email: two orders match the name strictly");
+    {
+        await syncPost(
+            order("ORD-R5A", "decisive-choice", {
+                Name: "عبير العتيبي",
+                Phone: "0500000055",
+            })
+        );
+        await syncPost(
+            order("ORD-R5B", "decisive-choice", {
+                Name: "عبير محمد العتيبي",
+                Phone: "0500000056",
+            })
+        );
+        const before = outbox.length;
+        const result = await smsPost(
+            bankSms("990", "عبير العتيبي", "26/12/23 10:00")
+        );
+        const mail = outbox[outbox.length - 1];
+        check("left for the owner", result.body.needsOwnerReview, true);
+        check("not settled", result.body.success, false);
+        check("one mail", outbox.length, before + 1);
+        check(
+            "the reason",
+            mail.html.includes("أكثر من طلب يطابق المبلغ واسم المحوِّل"),
+            true
+        );
+        check(
+            "both are listed, a button each",
+            mail.html.includes("ORD-R5A") &&
+                mail.html.includes("ORD-R5B") &&
+                countOf(mail.html, BUTTON) === 2,
+            true
+        );
+        check(
+            "both are untouched",
+            untouched("ORD-R5A") && untouched("ORD-R5B"),
+            true
+        );
+    }
+
+    console.log(
+        "\nTransfer email: the SMS for an order the owner already confirmed (the original bug)"
+    );
+    {
+        await syncPost(
+            order("ORD-R6A", "career-graduate", {
+                Name: "أمل الشهري",
+                Phone: "0500000057",
+            })
+        );
+        const buttonMail = outbox[outbox.length - 1];
+        await syncPost(
+            order("ORD-R6B", "career-graduate", {
+                Name: "ريما الحربي",
+                Phone: "0500000058",
+            })
+        );
+        // the owner presses the button of the first order before the bank's SMS arrives
+        const pressed = await confirmPost(formOf(linkOf(buttonMail)));
+        check(
+            "the owner confirmed ORD-R6A",
+            pressed.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        const invoice = prop(fake.order("ORD-R6A"), "رابط الفاتورة");
+
+        const mailsBefore = outbox.length;
+        const pagesBefore = fake.pages.size;
+        const sms = bankSms("1265", "أمل الشهري", "26/12/24 10:00");
+        const result = await smsPost(sms);
+        check("status", result.status, 200);
+        check("linked, not settled", result.body.adopted, true);
+        check("to ORD-R6A", result.body.orderNumber, "ORD-R6A");
+        check("no invoice in the reply", result.body.invoiceUrl, undefined);
+        check("no mail for the owner", outbox.length, mailsBefore);
+        check(
+            "no page was made (no invoice, no review page)",
+            fake.pages.size,
+            pagesBefore
+        );
+        check(
+            "ORD-R6A: the invoice link is unchanged",
+            prop(fake.order("ORD-R6A"), "رابط الفاتورة"),
+            invoice
+        );
+        check(
+            "ORD-R6A: still the owner's confirmation",
+            prop(fake.order("ORD-R6A"), "مرجع إثبات الدفع"),
+            "MANUAL-ORD-R6A"
+        );
+        check(
+            "ORD-R6A: the SMS is in the notes",
+            notesOf("ORD-R6A").includes("نص الرسالة:"),
+            true
+        );
+        check(
+            "ORD-R6B (same price, other customer) is untouched",
+            untouched("ORD-R6B"),
+            true
+        );
+
+        const again = await smsPost(sms);
+        check(
+            "the same SMS again: alreadyProcessed",
+            again.body.alreadyProcessed,
+            true
+        );
+        check("... still linked to ORD-R6A", again.body.orderNumber, "ORD-R6A");
+        check(
+            "... no mail, no page",
+            outbox.length === mailsBefore && fake.pages.size === pagesBefore,
+            true
+        );
+
+        const get = await confirmGet(pathOf(linkOf(buttonMail)));
+        check(
+            "the email button of ORD-R6A says it was confirmed before",
+            get.html.includes("تم التأكيد سابقاً"),
+            true
+        );
+    }
+
+    console.log("\nTransfer email: a failing mail never fails the webhook");
+    {
+        await syncPost(
+            order("ORD-R8", "career-jobseeker", {
+                Name: "فهد الزهراني",
+                Phone: "0500000059",
+            })
+        );
+        const sms = bankSms("1610", "فهد", "26/12/25 10:00");
+        const ref = smsRef(normalizeSmsText(sms));
+        const before = outbox.length;
+        const logged: unknown[][] = [];
+        const original = console.error;
+        console.error = (...args: unknown[]) => void logged.push(args);
+        mailFails = true;
+        const failed = await smsPost(sms);
+        mailFails = false;
+        console.error = original;
+
+        check("status", failed.status, 200);
+        check("still left for the owner", failed.body.needsOwnerReview, true);
+        check("emailSent is false", failed.body.emailSent, false);
+        check("no mail went out", outbox.length, before);
+        check(
+            "no review page without a mail",
+            fake.childPagesTitled(ref).length,
+            0
+        );
+        check("the order is as it was", untouched("ORD-R8"), true);
+        const logText = JSON.stringify(logged);
+        check(
+            "logged once, by kind",
+            logged.length === 1 && logText.includes('"errorClass":"Error"'),
+            true
+        );
+        check(
+            "not the address, the name or the SMS",
+            logText.includes("example.com") ||
+                logText.includes("فهد") ||
+                logText.includes("SR 1610"),
+            false
+        );
+
+        const retry = await smsPost(sms);
+        check(
+            "the same SMS delivered again mails it",
+            retry.body.emailSent,
+            true
+        );
+        check("one mail", outbox.length, before + 1);
+        check("one review page", fake.childPagesTitled(ref).length, 1);
+
+        // the cap parks an order: the order is written even when the mail fails
+        process.env.AUTO_CONFIRM_MAX_AMOUNT = "100";
+        await syncPost(
+            order("ORD-R7", "career-develop", {
+                Name: "ليلى القحطاني",
+                Phone: "0500000062",
+            })
+        );
+        const capSms = bankSms("1955", "ليلى القحطاني", "26/12/25 11:00");
+        console.error = (...args: unknown[]) => void logged.push(args);
+        mailFails = true;
+        const capped = await smsPost(capSms);
+        mailFails = false;
+        console.error = original;
+        delete process.env.AUTO_CONFIRM_MAX_AMOUNT;
+        check("above the cap, mail failing: status", capped.status, 200);
+        check("... needs the owner", capped.body.needsOwnerReview, true);
+        check("... the mail did not go", capped.body.emailSent, false);
+        check(
+            "... the order is parked all the same",
+            prop(fake.order("ORD-R7"), "حالة الدفع"),
+            "بانتظار تأكيد المالك"
+        );
+    }
+
+    console.log("\nTransfer email: only the review page fails to save");
+    {
+        await syncPost(
+            order("ORD-R9", "project-map", {
+                Name: "جود الحربي",
+                Phone: "0500000063",
+            })
+        );
+        const before = outbox.length;
+        const logged: unknown[][] = [];
+        const original = console.error;
+        console.error = (...args: unknown[]) => void logged.push(args);
+        fake.failNext("pages.create", 500, 3);
+        const result = await smsPost(bankSms("1490", "جود", "26/12/26 10:00"));
+        console.error = original;
+        check("status", result.status, 200);
+        check(
+            "the mail went, so emailSent is true",
+            result.body.emailSent,
+            true
+        );
+        check("one mail", outbox.length, before + 1);
+        check(
+            "the failure was logged by kind",
+            JSON.stringify(logged).includes("APIResponseError"),
+            true
+        );
+    }
+
+    console.log("\nTransfer email: no OWNER_EMAIL, and no link secret");
+    {
+        await syncPost(
+            order("ORD-R10", "career-rebuild", {
+                Name: "هيا القرني",
+                Phone: "0500000064",
+            })
+        );
+        const before = outbox.length;
+        process.env.OWNER_EMAIL = "not an address";
+        const invalid = await smsPost(bankSms("2645", "هيا", "26/12/27 10:00"));
+        delete process.env.OWNER_EMAIL;
+        const missing = await smsPost(bankSms("2645", "هيا", "26/12/27 10:05"));
+        process.env.OWNER_EMAIL = OWNER;
+        check(
+            "an invalid OWNER_EMAIL: left for the owner",
+            invalid.body.needsOwnerReview,
+            true
+        );
+        check("... no mail", invalid.body.emailSent, false);
+        check(
+            "no OWNER_EMAIL: left for the owner",
+            missing.body.needsOwnerReview,
+            true
+        );
+        check("... no mail", missing.body.emailSent, false);
+        check("the outbox did not grow", outbox.length, before);
+
+        const secret = process.env.PAYMENT_LINK_SECRET;
+        delete process.env.PAYMENT_LINK_SECRET;
+        const noSecret = await smsPost(
+            bankSms("2645", "هيا", "26/12/27 10:10")
+        );
+        process.env.PAYMENT_LINK_SECRET = secret;
+        const mail = outbox[outbox.length - 1];
+        check(
+            "without a link secret the mail is still sent",
+            noSecret.body.emailSent,
+            true
+        );
+        check(
+            "no confirm link in it",
+            mail.html.includes("/api/payments/confirm"),
+            false
+        );
+        check(
+            "it says the button is unavailable",
+            mail.html.includes("زر التأكيد غير متاح"),
+            true
+        );
+        check("no button", mail.html.includes(BUTTON), false);
+        check("the order is listed", mail.html.includes("ORD-R10"), true);
+    }
+
+    console.log(
+        "\nTransfer email: at most five candidates, the likeliest first"
+    );
+    {
+        const names: Array<[string, string]> = [
+            ["ORD-M1", "سعد الحربي"],
+            ["ORD-M2", "فهد القحطاني"],
+            ["ORD-M3", "نايف العمري"],
+            ["ORD-M4", "تركي الشهري"],
+            ["ORD-M5", "بندر الغامدي"],
+            ["ORD-M6", "ريم الزهراني"],
+        ];
+        for (const [index, [id, name]] of names.entries()) {
+            await syncPost(
+                order(id, "P9", { Name: name, Phone: `050000008${index}` })
+            );
+        }
+        // P9 is 299: ORD-R1 and ORD-R2 were settled or left over above, so count
+        // what is open now
+        const open = fake
+            .inSource("ds-db-orders")
+            .filter(
+                (page) =>
+                    prop(page, "حالة الدفع") === "بانتظار التحويل البنكي" &&
+                    page.properties["المبلغ"]?.number === 299 &&
+                    prop(page, "رابط الفاتورة") === ""
+            )
+            .map((page) => prop(page, "رقم الطلب"));
+        const before = outbox.length;
+        const result = await smsPost(bankSms("299", "ريم", "26/12/28 10:00"));
+        const mail = outbox[outbox.length - 1];
+        check("one mail", outbox.length, before + 1);
+        check(
+            "every open order is a candidate in the reply",
+            result.body.candidates.length,
+            open.length
+        );
+        check("more than five are open", open.length > 5, true);
+        check("five buttons", countOf(mail.html, BUTTON), 5);
+        check("five links", linksOf(mail).length, 5);
+        check(
+            "the likeliest order comes first",
+            mail.html.indexOf("ORD-M6") ===
+                Math.min(
+                    ...names
+                        .map(([id]) => mail.html.indexOf(id))
+                        .filter((i) => i >= 0)
+                ),
+            true
+        );
+        check(
+            "the one the ranking keeps out is not listed",
+            open.filter((id) => mail.html.includes(id)).length,
+            5
         );
     }
 

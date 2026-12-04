@@ -9,7 +9,11 @@
  * check fails.
  */
 
-import { namesMatch, normalizeName } from "../lib/rajhi/names";
+import {
+    namesMatch,
+    namesMatchStrict,
+    normalizeName,
+} from "../lib/rajhi/names";
 import {
     analyzeRajhiSms,
     formatHalalas,
@@ -466,6 +470,113 @@ check(
 );
 check("empty name never matches", namesMatch("", "نورة"), false);
 check("normalizeName strips diacritics", normalizeName("مُحَمَّد"), "محمد");
+
+console.log("\nStrict name matching (what lets an SMS settle an order)");
+check(
+    "the same two words",
+    namesMatchStrict("عبير العتيبي", "عبير العتيبي"),
+    true
+);
+check(
+    "two shared words out of a longer name",
+    namesMatchStrict("عبير محمد العتيبي", "عبير العتيبي"),
+    true
+);
+check(
+    "word order does not matter",
+    namesMatchStrict("العتيبي عبير", "عبير العتيبي"),
+    true
+);
+check(
+    "teh marbuta, alef variants and the article fold together",
+    namesMatchStrict("فاطمة العلي", "فاطمه علي"),
+    true
+);
+check(
+    "tashkeel is ignored",
+    namesMatchStrict("مُحَمَّد العتيبي", "محمد العتيبي"),
+    true
+);
+check(
+    "عبد الله is عبدالله",
+    namesMatchStrict("عبد الله العتيبي", "عبدالله العتيبي"),
+    true
+);
+check(
+    "عبد العزيز is عبدالعزيز",
+    namesMatchStrict("سعد عبد العزيز", "سعد عبدالعزيز"),
+    true
+);
+check(
+    "the joined عبدالله counts as one word, so a first name alone is too little",
+    namesMatchStrict("عبد الله", "عبدالله القحطاني"),
+    false
+);
+check(
+    "one shared word is not enough",
+    namesMatchStrict("محمد أحمد", "محمد خالد"),
+    false
+);
+check(
+    "not even when both names are that one word",
+    namesMatchStrict("محمد", "محمد"),
+    false
+);
+check(
+    "a first name against a full name",
+    namesMatchStrict("عبير", "عبير العتيبي"),
+    false
+);
+check(
+    "a shared family name only",
+    namesMatchStrict("محمد العتيبي", "خالد العتيبي"),
+    false
+);
+check(
+    "the same word twice is one word",
+    namesMatchStrict("محمد محمد", "محمد أحمد"),
+    false
+);
+check(
+    "بن does not count: two brothers are not one person",
+    namesMatchStrict("محمد بن سعد", "خالد بن سعد"),
+    false
+);
+check(
+    "بنت does not count either",
+    namesMatchStrict("نورة بنت سعد", "منى بنت سعد"),
+    false
+);
+check(
+    "nor does a detached آل",
+    namesMatchStrict("محمد آل سعود", "خالد آل سعود"),
+    false
+);
+check(
+    "بن is skipped, the other words still match",
+    namesMatchStrict("محمد بن سعد العتيبي", "محمد سعد العتيبي"),
+    true
+);
+check(
+    "no containment shortcut",
+    namesMatchStrict("عبيرالعتيبي", "عبير العتيبي"),
+    false
+);
+check(
+    "the loose ranking still takes that containment",
+    namesMatch("عبير", "عبير العتيبي"),
+    true
+);
+check(
+    "an empty name never matches",
+    namesMatchStrict("", "عبير العتيبي"),
+    false
+);
+check(
+    "a missing name never matches",
+    namesMatchStrict(null, "عبير العتيبي"),
+    false
+);
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
 if (failures > 0) {

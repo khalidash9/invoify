@@ -232,3 +232,45 @@ export async function archiveInvoice(
         created: page.created,
     };
 }
+
+// ---------------------------------------------------------------------------
+// Review markers: one page per bank SMS the owner was emailed about
+// ---------------------------------------------------------------------------
+
+/** The folder, under the same root, that holds one page per reviewed SMS. */
+export const REVIEW_FOLDER_TITLE = "حوالات للمراجعة";
+
+/**
+ * True when the owner was already emailed about the bank SMS with this
+ * reference. Nothing is written to any order when an SMS is parked, so this
+ * page, titled with the reference, is the only record that the mail went.
+ */
+export async function hasReviewMarker(ref: string): Promise<boolean> {
+    return withRetry(async () => {
+        const folder = await findChildPage(
+            clientsRootPageId(),
+            REVIEW_FOLDER_TITLE
+        );
+        return folder !== null && (await findChildPage(folder, ref)) !== null;
+    });
+}
+
+/**
+ * Records that the owner was emailed about this SMS: find-or-create, so
+ * running it again makes no second page. The page holds the amount and the
+ * time only, never the SMS text or the sender's name.
+ */
+export async function recordReviewMarker(
+    ref: string,
+    amountText: string,
+    when: Date
+): Promise<void> {
+    const folder = await ensureChildPage(
+        clientsRootPageId(),
+        REVIEW_FOLDER_TITLE
+    );
+    await ensureChildPage(folder.id, ref, [
+        paragraph(`المبلغ: ${amountText} ريال`),
+        paragraph(`وقت إرسال الإيميل: ${formatRiyadh(when)}`),
+    ]);
+}

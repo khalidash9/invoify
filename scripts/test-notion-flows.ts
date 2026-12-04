@@ -13,6 +13,11 @@ import { type Client } from "@notionhq/client";
 
 import { archiveFolders } from "../lib/notion/archive";
 import { setNotionClientForTests } from "../lib/notion/client";
+import {
+    MANUAL_PAYMENT_SOURCE,
+    findOrderByNumber,
+} from "../lib/notion/registry";
+import { settleOrderPaid } from "../lib/payments/settle";
 import { smsRef } from "../lib/rajhi/flow";
 import { normalizeSmsText } from "../lib/rajhi/parseSms";
 import {
@@ -37,6 +42,9 @@ delete process.env.STORE_ACCOUNT_LAST4;
 delete process.env.ALLOWED_AMOUNTS;
 delete process.env.AUTO_CONFIRM_MAX_AMOUNT;
 delete process.env.INVOICE_BASE_URL;
+// No mail here (test-payment-confirm.ts covers the owner's emails): with no
+// OWNER_EMAIL nothing is sent and nothing but the orders is written.
+delete process.env.OWNER_EMAIL;
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -129,6 +137,29 @@ async function main() {
         "Created at": "2026-12-01T10:00:00.000Z",
         ...extra,
     });
+
+    /**
+     * Settles an order the way the owner's email button does (the same function,
+     * reference "MANUAL-<order id>"), as if it had been pressed `hoursAgo` hours
+     * ago.
+     */
+    const confirmByHand = async (orderId: string, hoursAgo: number) => {
+        const current = await findOrderByNumber(orderId);
+        if (!current || current.amount === null) throw new Error(orderId);
+        await settleOrderPaid(
+            current,
+            MANUAL_PAYMENT_SOURCE,
+            `MANUAL-${orderId}`,
+            {
+                amountHalalas: current.amount * 100,
+                remitter: null,
+                transferTime: null,
+                evidenceText: null,
+                outcome: "تم إصدار رابط الفاتورة",
+            },
+            new Date(Date.now() - hoursAgo * 3_600_000)
+        );
+    };
 
     // -----------------------------------------------------------------------
     console.log("Sync: authentication and request limits\n");
@@ -598,8 +629,11 @@ async function main() {
     }
 
     // -----------------------------------------------------------------------
-    console.log("\nWebhook: exactly one open order is settled");
-    const firstSms = sms("149");
+    console.log(
+        "\nWebhook: exactly one open order with the amount and the name is settled"
+    );
+    // the sender is the order's customer, so the names match strictly
+    const firstSms = sms("149", { name: "محمد أحمد" });
     const ref = smsRef(normalizeSmsText(firstSms));
     {
         const result = await smsPost(firstSms);
@@ -738,10 +772,10 @@ async function main() {
 
     console.log("\nWebhook: two identical SMS at the same moment");
     {
-        await syncPost(order("ORD-9", "P1", { Name: "نورة" }));
+        await syncPost(order("ORD-9", "P1", { Name: "نورة السبيعي" }));
         const text = sms("89", {
             from: "7000",
-            name: "نورة",
+            name: "نورة السبيعي",
             time: "26/12/3 10:00",
         });
         const [a, b] = await Promise.all([smsPost(text), smsPost(text)]);
@@ -754,7 +788,7 @@ async function main() {
         );
         check(
             "one order page in the archive",
-            fake.childPagesTitled("ORD-9 - نورة").length,
+            fake.childPagesTitled("ORD-9 - نورة السبيعي").length,
             1
         );
         check(
@@ -764,11 +798,19 @@ async function main() {
         );
     }
 
-    console.log("\nWebhook: more than one open order for the amount");
+    console.log(
+        "\nWebhook: two open orders match the amount and the name strictly"
+    );
     {
         await syncPost(order("ORD-2", "P3", { Name: "سارة" }));
         await syncPost(
             order("ORD-3", "P3", { Name: "عبير العتيبي", Phone: "0500000003" })
+        );
+        await syncPost(
+            order("ORD-3B", "P3", {
+                Name: "عبير محمد العتيبي",
+                Phone: "0500000013",
+            })
         );
         const writes = fake.writes;
         const result = await smsPost(
@@ -777,25 +819,409 @@ async function main() {
         check("needs the owner", result.body.needsOwnerReview, true);
         check("success false", result.body.success, false);
         check(
-            "candidates",
-            JSON.stringify(result.body.candidates),
-            '["ORD-2","ORD-3"]'
+            "reason",
+            result.body.reason,
+            "More than one order matches the amount and the sender name"
         );
         check(
-            "the name only points at the likely one",
+            "candidates",
+            JSON.stringify(result.body.candidates),
+            '["ORD-2","ORD-3","ORD-3B"]'
+        );
+        check(
+            "the name only points at the likely ones",
             JSON.stringify(result.body.likelyOrderNumbers),
-            '["ORD-3"]'
+            '["ORD-3","ORD-3B"]'
+        );
+        check("no mail configured: none sent", result.body.emailSent, false);
+        check("nothing written", fake.writes, writes);
+        for (const id of ["ORD-2", "ORD-3", "ORD-3B"]) {
+            check(
+                `no invoice link on ${id}`,
+                prop(fake.order(id), "رابط الفاتورة"),
+                ""
+            );
+            check(
+                `${id} still waits for the transfer`,
+                prop(fake.order(id), "حالة الدفع"),
+                "بانتظار التحويل البنكي"
+            );
+        }
+    }
+
+    console.log("\nWebhook: one shared word is not enough to settle an order");
+    {
+        await syncPost(
+            order("ORD-10", "P10", {
+                Name: "ريم عبد الله الشمري",
+                Phone: "0500000010",
+            })
+        );
+        const writes = fake.writes;
+        const oneWord = await smsPost(
+            sms("99", { name: "ريم", time: "26/12/8 10:00" })
+        );
+        const page = fake.order("ORD-10");
+        check("needs the owner", oneWord.body.needsOwnerReview, true);
+        check("not settled", oneWord.body.success, false);
+        check(
+            "reason",
+            oneWord.body.reason,
+            "No open order matches both the amount and the sender name"
+        );
+        check(
+            "the order is still listed as a candidate",
+            JSON.stringify(oneWord.body.candidates),
+            '["ORD-10"]'
+        );
+        check(
+            "the loose ranking still points at it",
+            JSON.stringify(oneWord.body.likelyOrderNumbers),
+            '["ORD-10"]'
+        );
+        check("nothing written", fake.writes, writes);
+        check("no invoice link", prop(page, "رابط الفاتورة"), "");
+        check("no reference", prop(page, "مرجع إثبات الدفع"), "");
+        check(
+            "still waits for the transfer",
+            prop(page, "حالة الدفع"),
+            "بانتظار التحويل البنكي"
+        );
+
+        // two words are enough, even when "عبد الله" is written joined
+        const twoWords = sms("99", {
+            name: "ريم عبدالله",
+            time: "26/12/8 10:05",
+        });
+        const settled = await smsPost(twoWords);
+        check("two shared words: settled", settled.body.success, true);
+        check("... the right order", settled.body.orderNumber, "ORD-10");
+        check("... paid", prop(page, "حالة الدفع"), "مدفوع ومؤكد");
+        check(
+            "... with the SMS reference",
+            prop(page, "مرجع إثبات الدفع"),
+            smsRef(normalizeSmsText(twoWords))
+        );
+    }
+
+    console.log(
+        "\nWebhook: no sender name, or only an account number, is left for the owner"
+    );
+    {
+        await syncPost(
+            order("ORD-11", "P8", { Name: "هدى الزهراني", Phone: "0500000011" })
+        );
+        const writes = fake.writes;
+        const page = fake.order("ORD-11");
+
+        // "من5553;" has no name; the request's own sender is never a name to match
+        const emptyName = await smsPost(
+            sms("179", { name: "", time: "26/12/9 10:00" }),
+            { sender: "هدى الزهراني" }
+        );
+        check(
+            "empty name: needs the owner",
+            emptyName.body.needsOwnerReview,
+            true
+        );
+        check("... not settled", emptyName.body.success, false);
+        check(
+            "... reason",
+            emptyName.body.reason,
+            "The SMS has no sender name"
+        );
+        check(
+            "... the order is a candidate",
+            JSON.stringify(emptyName.body.candidates),
+            '["ORD-11"]'
+        );
+
+        const accountOnly = await smsPost(
+            [
+                "حوالة داخلية واردة",
+                "مبلغ:SAR 179",
+                "الى:6812",
+                "من:9753",
+                "في:26-12-9 10:30",
+            ].join("\n")
+        );
+        check(
+            "account number as the sender: needs the owner",
+            accountOnly.body.needsOwnerReview,
+            true
+        );
+        check("... not settled", accountOnly.body.success, false);
+        check(
+            "... reason",
+            accountOnly.body.reason,
+            "The SMS has no sender name"
+        );
+        check("nothing written", fake.writes, writes);
+        check("no invoice link", prop(page, "رابط الفاتورة"), "");
+        check(
+            "still waits for the transfer",
+            prop(page, "حالة الدفع"),
+            "بانتظار التحويل البنكي"
+        );
+    }
+
+    console.log("\nWebhook: a relative's name does not settle the order");
+    {
+        await syncPost(
+            order("ORD-12", "achievement-compass", {
+                Name: "منيرة الدوسري",
+                Phone: "0500000012",
+            })
+        );
+        const writes = fake.writes;
+        const result = await smsPost(
+            sms("1190", { name: "سلطان الدوسري", time: "26/12/10 10:00" })
+        );
+        check("needs the owner", result.body.needsOwnerReview, true);
+        check("not settled", result.body.success, false);
+        check(
+            "reason",
+            result.body.reason,
+            "No open order matches both the amount and the sender name"
+        );
+        check(
+            "the order is a candidate",
+            JSON.stringify(result.body.candidates),
+            '["ORD-12"]'
+        );
+        check(
+            "but not a likely one",
+            result.body.likelyOrderNumbers,
+            undefined
         );
         check("nothing written", fake.writes, writes);
         check(
-            "no invoice link on ORD-2",
-            prop(fake.order("ORD-2"), "رابط الفاتورة"),
+            "no invoice link",
+            prop(fake.order("ORD-12"), "رابط الفاتورة"),
+            ""
+        );
+    }
+
+    console.log(
+        "\nWebhook: a late SMS for an order the owner confirmed by hand is linked to it"
+    );
+    {
+        // two open orders of the same price: the bank's SMS for the first one's
+        // payer must not settle the second one
+        await syncPost(
+            order("ORD-A", "labor-consulting-individuals", {
+                Name: "نوف القحطاني",
+                Phone: "0500000021",
+            })
+        );
+        await syncPost(
+            order("ORD-B", "labor-consulting-individuals", {
+                Name: "ريما الحربي",
+                Phone: "0500000022",
+            })
+        );
+        await confirmByHand("ORD-A", 2);
+        const a = fake.order("ORD-A");
+        const b = fake.order("ORD-B");
+        const invoiceA = prop(a, "رابط الفاتورة");
+        check(
+            "the owner's confirmation issued an invoice link",
+            invoiceA !== "",
+            true
+        );
+        check(
+            "... with the MANUAL- reference",
+            prop(a, "مرجع إثبات الدفع"),
+            "MANUAL-ORD-A"
+        );
+
+        const late = sms("490", {
+            name: "نوف القحطاني",
+            time: "26/12/11 10:00",
+        });
+        const lateRef = smsRef(normalizeSmsText(late));
+        const pagesBefore = fake.pages.size;
+        const writesBefore = fake.writes;
+        const result = await smsPost(late);
+        check("status", result.status, 200);
+        check("success", result.body.success, true);
+        check("linked, not settled", result.body.adopted, true);
+        check("to ORD-A", result.body.orderNumber, "ORD-A");
+        check("no invoice in the reply", result.body.invoiceUrl, undefined);
+        check(
+            "no page was created (no invoice, no archive entry)",
+            fake.pages.size,
+            pagesBefore
+        );
+        check("one write: the notes of ORD-A", fake.writes - writesBefore, 1);
+        check(
+            "ORD-A: invoice link unchanged",
+            prop(a, "رابط الفاتورة"),
+            invoiceA
+        );
+        check(
+            "ORD-A: reference unchanged",
+            prop(a, "مرجع إثبات الدفع"),
+            "MANUAL-ORD-A"
+        );
+        check(
+            "ORD-A: source unchanged",
+            prop(a, "مصدر تأكيد الدفع"),
+            "تأكيد يدوي من المالك (إيميل)"
+        );
+        check("ORD-A: still paid", prop(a, "حالة الدفع"), "مدفوع ومؤكد");
+        const notes = prop(a, "ملاحظات");
+        check(
+            "ORD-A: the SMS reference is in the notes",
+            notes.includes(lateRef),
+            true
+        );
+        check(
+            "ORD-A: the SMS text is in the notes",
+            notes.includes(normalizeSmsText(late)),
+            true
+        );
+        check(
+            "ORD-A: the owner's own audit line is kept",
+            notes.includes("MANUAL-ORD-A"),
+            true
+        );
+        check("ORD-B: no invoice link", prop(b, "رابط الفاتورة"), "");
+        check(
+            "ORD-B: still waits for the transfer",
+            prop(b, "حالة الدفع"),
+            "بانتظار التحويل البنكي"
+        );
+        check("ORD-B: no reference", prop(b, "مرجع إثبات الدفع"), "");
+        check("ORD-B: no notes", prop(b, "ملاحظات"), "");
+
+        // the same SMS again, and with other line breaks
+        const writesAfter = fake.writes;
+        const pagesAfter = fake.pages.size;
+        const again = await smsPost(late);
+        check("repeat: alreadyProcessed", again.body.alreadyProcessed, true);
+        check("repeat: still linked to ORD-A", again.body.orderNumber, "ORD-A");
+        const crlf = await smsPost(late.split("\n").join("\r\n"));
+        check("CRLF copy: alreadyProcessed", crlf.body.alreadyProcessed, true);
+        check("repeat: nothing written", fake.writes, writesAfter);
+        check("repeat: no new pages", fake.pages.size, pagesAfter);
+        check(
+            "repeat: the reference is in the notes once",
+            prop(a, "ملاحظات").split(lateRef).length - 1,
+            1
+        );
+
+        // a second payment of the same amount from the same person is another
+        // transfer: ORD-A already has its bank SMS, ORD-B is not hers
+        const writesBeforeSecond = fake.writes;
+        const second = await smsPost(
+            sms("490", { name: "نوف القحطاني", time: "26/12/11 11:00" })
+        );
+        check(
+            "a second SMS: needs the owner",
+            second.body.needsOwnerReview,
+            true
+        );
+        check("... not settled", second.body.success, false);
+        check("... nothing written", fake.writes, writesBeforeSecond);
+        check(
+            "... ORD-B still untouched",
+            prop(b, "رابط الفاتورة") + prop(b, "مرجع إثبات الدفع"),
+            ""
+        );
+    }
+
+    console.log(
+        "\nWebhook: only a confirmation from the last 72 hours takes a late SMS"
+    );
+    {
+        await syncPost(
+            order("ORD-C", "decisive-choice", {
+                Name: "هيفاء الغامدي",
+                Phone: "0500000023",
+            })
+        );
+        await syncPost(
+            order("ORD-D", "decisive-choice", {
+                Name: "جواهر العمري",
+                Phone: "0500000024",
+            })
+        );
+        await confirmByHand("ORD-C", 100);
+        await confirmByHand("ORD-D", 70);
+
+        const writes = fake.writes;
+        const old = await smsPost(
+            sms("990", { name: "هيفاء الغامدي", time: "26/12/12 10:00" })
+        );
+        check(
+            "confirmed 100 hours ago: left for the owner",
+            old.body.needsOwnerReview,
+            true
+        );
+        check("... not linked", old.body.adopted, undefined);
+        check("... nothing written", fake.writes, writes);
+        check(
+            "... no SMS text in ORD-C's notes",
+            prop(fake.order("ORD-C"), "ملاحظات").includes("نص الرسالة:"),
+            false
+        );
+
+        const recent = await smsPost(
+            sms("990", { name: "جواهر العمري", time: "26/12/12 10:05" })
+        );
+        check("confirmed 70 hours ago: linked", recent.body.adopted, true);
+        check("... to ORD-D", recent.body.orderNumber, "ORD-D");
+        check(
+            "... the SMS text is in ORD-D's notes",
+            prop(fake.order("ORD-D"), "ملاحظات").includes("نص الرسالة:"),
+            true
+        );
+    }
+
+    console.log(
+        "\nWebhook: an open order and a hand-confirmed one both matching is left for the owner"
+    );
+    {
+        await syncPost(
+            order("ORD-E", "career-graduate", {
+                Name: "أمل الشهري",
+                Phone: "0500000025",
+            })
+        );
+        await syncPost(
+            order("ORD-F", "career-graduate", {
+                Name: "أمل الشهري",
+                Phone: "0500000025",
+            })
+        );
+        await confirmByHand("ORD-F", 5);
+        const writes = fake.writes;
+        const result = await smsPost(
+            sms("1265", { name: "أمل الشهري", time: "26/12/13 10:00" })
+        );
+        check("needs the owner", result.body.needsOwnerReview, true);
+        check("not settled", result.body.success, false);
+        check(
+            "reason",
+            result.body.reason,
+            "An order confirmed by hand also matches the amount and the sender name"
+        );
+        check(
+            "the open order is the candidate",
+            JSON.stringify(result.body.candidates),
+            '["ORD-E"]'
+        );
+        check("nothing written", fake.writes, writes);
+        check(
+            "ORD-E: no invoice link",
+            prop(fake.order("ORD-E"), "رابط الفاتورة"),
             ""
         );
         check(
-            "no invoice link on ORD-3",
-            prop(fake.order("ORD-3"), "رابط الفاتورة"),
-            ""
+            "ORD-F: no SMS text in the notes",
+            prop(fake.order("ORD-F"), "ملاحظات").includes("نص الرسالة:"),
+            false
         );
     }
 
@@ -803,7 +1229,7 @@ async function main() {
     {
         process.env.AUTO_CONFIRM_MAX_AMOUNT = "100";
         await syncPost(
-            order("ORD-4", "P4", { Name: "خالد", Phone: "0500000004" })
+            order("ORD-4", "P4", { Name: "خالد سعد", Phone: "0500000004" })
         );
         const text = sms("149", {
             from: "4444",
@@ -834,7 +1260,7 @@ async function main() {
         );
         check(
             "not archived",
-            fake.childPagesTitled("ORD-4 - محمد أحمد").length,
+            fake.childPagesTitled("ORD-4 - خالد سعد").length,
             0
         );
 
@@ -862,11 +1288,11 @@ async function main() {
     console.log("\nWebhook: Notion failures");
     {
         await syncPost(
-            order("ORD-5", "P9", { Name: "ليلى", Phone: "0500000005" })
+            order("ORD-5", "P9", { Name: "ليلى القحطاني", Phone: "0500000005" })
         );
         const text = sms("299", {
             from: "5000",
-            name: "ليلى",
+            name: "ليلى القحطاني",
             time: "26/12/6 09:00",
         });
 
@@ -875,17 +1301,16 @@ async function main() {
         check("a 429 is retried and succeeds", retried.body.success, true);
         check(
             "settled once",
-            fake.childPagesTitled("ORD-5 - محمد أحمد").length +
-                fake.childPagesTitled("ORD-5 - ليلى").length,
+            fake.childPagesTitled("ORD-5 - ليلى القحطاني").length,
             1
         );
 
         await syncPost(
-            order("ORD-6", "P9", { Name: "هند", Phone: "0500000006" })
+            order("ORD-6", "P9", { Name: "هند الحربي", Phone: "0500000006" })
         );
         const failingText = sms("299", {
             from: "5001",
-            name: "هند",
+            name: "هند الحربي",
             time: "26/12/6 10:00",
         });
         const logged: unknown[][] = [];
@@ -924,11 +1349,11 @@ async function main() {
     );
     {
         await syncPost(
-            order("ORD-7", "P5", { Name: "رهف", Phone: "0500000007" })
+            order("ORD-7", "P5", { Name: "رهف الغامدي", Phone: "0500000007" })
         );
         const text = sms("129", {
             from: "5002",
-            name: "رهف",
+            name: "رهف الغامدي",
             time: "26/12/7 09:00",
         });
         const raw = `{"text":"${text}","sender":"AlRajhiBank"}`; // real newlines inside the string

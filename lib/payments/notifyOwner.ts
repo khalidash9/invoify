@@ -27,7 +27,8 @@ import { sendMail } from "../server/mailer";
 import { buildPaymentLink, halalasOf, paymentLinkSecret } from "./link";
 import { buildNewOrderEmail } from "./ownerEmail";
 
-const OWNER_ADDRESS = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+/** What OWNER_EMAIL must look like before any mail is sent to it. */
+export const OWNER_ADDRESS = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
 export type NewOrderNotice = {
     pageId: string;

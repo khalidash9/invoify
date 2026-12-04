@@ -427,6 +427,83 @@ export async function findOpenOrdersForAmount(
     });
 }
 
+/** "مرجع إثبات الدفع" of an order the owner confirmed with the email button. */
+export const MANUAL_REF_PREFIX = "MANUAL-";
+
+/** How long after the owner's own confirmation a late bank SMS may still be linked to it. */
+export const ADOPT_WINDOW_MS = 72 * 60 * 60 * 1000;
+
+const SMS_REF_IN_NOTES = /SMS-[0-9a-fA-F]{16}/;
+
+/** True when the notes already carry a bank SMS reference ("SMS-" and 16 hex digits). */
+export function hasSmsEvidence(notes: string): boolean {
+    return SMS_REF_IN_NOTES.test(notes);
+}
+
+/**
+ * Orders the owner confirmed by hand (reference "MANUAL-...") within the last
+ * 72 hours for this amount that have no bank SMS attached yet, oldest first:
+ * the orders a late bank SMS may be linked to. Test orders and excluded items
+ * never are.
+ */
+export async function findAdoptableOrdersForAmount(
+    amountSar: number,
+    now: Date
+): Promise<OrderRecord[]> {
+    const since = new Date(now.getTime() - ADOPT_WINDOW_MS).toISOString();
+    return withRetry(async () => {
+        const dataSourceId = await dataSourceIdFor(ordersDatabaseId());
+        const pages = await queryPages(dataSourceId, {
+            filter: {
+                and: [
+                    { property: ORDER.amount, number: { equals: amountSar } },
+                    {
+                        property: ORDER.paymentStatus,
+                        select: { equals: PAYMENT_STATUS.paid },
+                    },
+                    {
+                        property: ORDER.paymentRef,
+                        rich_text: { starts_with: MANUAL_REF_PREFIX },
+                    },
+                    {
+                        property: ORDER.paymentConfirmedAt,
+                        date: { on_or_after: since },
+                    },
+                    { property: ORDER.test, checkbox: { equals: false } },
+                ],
+            },
+            sorts: OLDEST_FIRST,
+            limit: 100,
+        });
+        return pages
+            .filter((page) => !checkboxOf(page.properties[ORDER.test]))
+            .map(toOrderRecord)
+            .filter(
+                (order) =>
+                    order.paymentRef.startsWith(MANUAL_REF_PREFIX) &&
+                    order.paymentConfirmedAt !== null &&
+                    Date.parse(order.paymentConfirmedAt) >= Date.parse(since) &&
+                    !isExcludedItem(order.itemId) &&
+                    !hasSmsEvidence(order.notes)
+            );
+    });
+}
+
+/** The order whose notes carry this SMS reference (a bank SMS linked to it earlier), if any. */
+export async function findOrderBySmsEvidence(
+    ref: string
+): Promise<OrderRecord | null> {
+    return withRetry(async () => {
+        const dataSourceId = await dataSourceIdFor(ordersDatabaseId());
+        const [page] = await queryPages(dataSourceId, {
+            filter: { property: ORDER.notes, rich_text: { contains: ref } },
+            sorts: OLDEST_FIRST,
+            limit: 1,
+        });
+        return page ? toOrderRecord(page) : null;
+    });
+}
+
 /** Existing notes with a new line added; the new line is never the part cut. */
 export function appendNote(existing: string, addition: string): string {
     const note = truncate(addition, MAX_TEXT_LENGTH);
@@ -508,6 +585,35 @@ export async function markOrderAwaitingOwner(args: {
             },
         })
     );
+}
+
+/**
+ * Links a bank SMS to an order the owner already confirmed by hand: the audit
+ * note (the SMS reference, the parsed details and its text) is added to
+ * ملاحظات and nothing else changes. The invoice link, the reference, the source,
+ * the confirmation time and حالة الدفع stay as the owner's confirmation left
+ * them, and no invoice is issued.
+ *
+ * The order is read again once its turn comes (the same lock as settling it):
+ * "taken" means it carries a bank SMS by now and nothing was written.
+ */
+export async function attachSmsEvidence(args: {
+    order: OrderRecord;
+    auditNote: string;
+}): Promise<"attached" | "taken"> {
+    return runExclusive(`settle:${args.order.orderNumber}`, async () => {
+        const current = await findOrderByNumber(args.order.orderNumber);
+        if (!current || hasSmsEvidence(current.notes)) return "taken";
+
+        const notes = appendNote(current.notes, args.auditNote);
+        await withRetry(() =>
+            notion().pages.update({
+                page_id: current.pageId,
+                properties: { [ORDER.notes]: prop.richText(notes) },
+            })
+        );
+        return "attached";
+    });
 }
 
 /**
