@@ -25,14 +25,14 @@ export type NewOrderEmailInput = {
 
 export type OwnerEmail = { subject: string; html: string; text: string };
 
-const CHECK_MARK = String.fromCodePoint(0x2705);
+export const CHECK_MARK = String.fromCodePoint(0x2705);
 const TATWEEL = String.fromCharCode(0x0640);
 
 export function newOrderSubject(orderId: string): string {
     return `طلب جديد بانتظار التحويل | ${orderId}`;
 }
 
-function row(label: string, value: string): string {
+export function row(label: string, value: string): string {
     return `<tr>
 <td style="padding:10px 0;border-bottom:1px solid #eef0f3;color:#5b6472;width:36%;vertical-align:top;">${escapeHtml(label)}</td>
 <td style="padding:10px 0;border-bottom:1px solid #eef0f3;color:#14213d;font-weight:bold;vertical-align:top;">${escapeHtml(value)}</td>
