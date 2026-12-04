@@ -24,13 +24,16 @@ import { InvoiceContextProvider } from "@/contexts/InvoiceContext";
 import { ChargesContextProvider } from "@/contexts/ChargesContext";
 
 // Storage
-import { readSecure } from "@/lib/secureStore";
+import { readSecure, writeSecure } from "@/lib/secureStore";
 
-// Invoice number
+// Pre-fill from the link
 import {
-  INVOICE_NUMBER_QUERY_KEYS,
-  invoiceNumberFromQuery,
-} from "@/lib/invoiceNumber";
+  PREFILL_QUERY_KEYS,
+  applyPrefill,
+  hasCustomerOrItemData,
+  prefillFromQuery,
+  prefilledFieldPaths,
+} from "@/lib/urlPrefill";
 
 // Templates
 import {
@@ -115,33 +118,78 @@ const Providers = ({ children }: ProvidersProps) => {
   // Hydrate once on mount
   useEffect(() => {
     let active = true;
-    readDraft().then((draft) => {
+
+    const hydrate = async () => {
+      const draft = await readDraft();
       if (!active) return;
       if (draft) {
         form.reset(draft, { keepDefaultValues: false });
       }
 
       /*
-       * A pre-assigned number in the link (?orderNumber= or ?invoiceNumber=)
-       * wins over whatever the draft held: the link is the newer, explicit
-       * instruction. Applied after the draft so the restore cannot overwrite
-       * it. window.location rather than useSearchParams, which would force
-       * this whole tree into a Suspense boundary.
+       * Anything in the link wins over what the draft held: the link is the
+       * newer, explicit instruction. Applied after the draft so the restore
+       * cannot overwrite it. window.location rather than useSearchParams,
+       * which would force this whole tree into a Suspense boundary.
        */
-      const fromLink = invoiceNumberFromQuery(window.location.search);
-      if (fromLink) {
-        form.setValue("details.invoiceNumber", fromLink, {
+      const patch = prefillFromQuery(window.location.search, new Date());
+      if (!patch) return;
+
+      if (hasCustomerOrItemData(patch)) {
+        /*
+         * An order link: start that order's invoice. The customer and the
+         * items are replaced, everything else (sender, logo, stamp, theme,
+         * template, charges, notes) stays as the draft had it.
+         *
+         * One reset with the merged values rather than a setValue per field.
+         * The items are a field array, and setValue only tells a mounted
+         * array about a change while the form has it on record as an array.
+         * The reset above wipes that record until the next render registers
+         * it again, so a setValue on `details.items` in this window updates
+         * the value but leaves the rows on the Items step showing the
+         * draft's items. A reset broadcasts the whole value to every
+         * watcher (the invoice totals among them) and every array, on
+         * whichever step is showing.
+         *
+         * `keepDefaultValues` keeps the form dirty relative to the restored
+         * draft, which is what `shouldDirty` gave the number: "New invoice"
+         * still asks before throwing the prefilled order away.
+         */
+        const merged = applyPrefill(form.getValues(), patch);
+        form.reset(merged, { keepDefaultValues: true });
+
+        // Flag a value that breaks a rule now, as the number always was.
+        void form.trigger(prefilledFieldPaths(patch));
+
+        /*
+         * Save before the link is dropped, not after the autosave debounce.
+         * The parameters are the only copy of the order, so a refresh in the
+         * 600ms before autosave fires would otherwise lose it. Written from
+         * `merged` rather than read back with getValues(): straight after a
+         * reset, getValues() can still return the previous defaults.
+         *
+         * If it cannot be saved (storage disabled, quota), the link stays in
+         * the address bar, so a refresh brings the order back instead of
+         * dropping it.
+         */
+        const saved = await writeSecure(LOCAL_STORAGE_INVOICE_DRAFT_KEY, merged);
+        if (!active || !saved) return;
+      } else if (patch.invoiceNumber) {
+        // A number-only link changes the number and nothing else.
+        form.setValue("details.invoiceNumber", patch.invoiceNumber, {
           shouldDirty: true,
           shouldValidate: true,
         });
-
-        // Drop the parameter so a later refresh does not undo an edit the
-        // user has since made to the number. Other parameters (?step=) stay.
-        const url = new URL(window.location.href);
-        INVOICE_NUMBER_QUERY_KEYS.forEach((key) => url.searchParams.delete(key));
-        window.history.replaceState(window.history.state, "", url);
       }
-    });
+
+      // Drop the parameters so a later refresh does not undo an edit made
+      // since. Other parameters (?step=) stay.
+      const url = new URL(window.location.href);
+      PREFILL_QUERY_KEYS.forEach((key) => url.searchParams.delete(key));
+      window.history.replaceState(window.history.state, "", url.toString());
+    };
+
+    void hydrate();
     return () => {
       active = false;
     };
