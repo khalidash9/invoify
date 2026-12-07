@@ -39,6 +39,13 @@ export type InvoiceTemplateExtras = {
      */
     defaultStamp?: string;
     /**
+     * The default letterhead logo, used when the invoice has no logo of its
+     * own. Same contract as `defaultStamp`: omitted, it falls back to
+     * DEFAULT_LOGO_SRC; an empty string means the default could not be loaded
+     * and no logo is printed.
+     */
+    defaultLogo?: string;
+    /**
      * Presentation options. Optional and individually defaulted, so invoices
      * saved before theming existed still render.
      */

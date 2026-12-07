@@ -52,6 +52,11 @@ export type PartCtx = {
      * otherwise the deployment default. Empty means "print no stamp".
      */
     stampSrc: string;
+    /**
+     * The letterhead logo to print: the user's upload if there is one,
+     * otherwise the deployment default. Empty means "print no logo".
+     */
+    logoSrc: string;
 };
 
 /**
@@ -118,13 +123,13 @@ const money = (value: unknown, currency: string, locale: string) => {
  * solid white rectangle, and a transparent one became a featureless white
  * silhouette. A plate leaves the image alone.
  */
-export function Logo({ data, labels, plate = false }: PartCtx & { plate?: boolean }) {
-    const { details, sender } = data;
-    if (!details.invoiceLogo) return null;
+export function Logo({ data, labels, logoSrc, plate = false }: PartCtx & { plate?: boolean }) {
+    const { sender } = data;
+    if (!logoSrc) return null;
 
     const img = (
         <img
-            src={details.invoiceLogo}
+            src={logoSrc}
             width={140}
             height={100}
             alt={labels.logoAlt.replace("{name}", sender.name)}
@@ -174,8 +179,8 @@ export function BrandHeader({
     brandName: string;
     tagline: string;
 }) {
-    const { data, labels, theme, scale } = ctx;
-    const logo = data.details.invoiceLogo;
+    const { labels, theme, scale } = ctx;
+    const logo = ctx.logoSrc;
 
     return (
         <header

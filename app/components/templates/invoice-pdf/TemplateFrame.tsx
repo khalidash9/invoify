@@ -4,7 +4,12 @@ import React, { ReactNode } from "react";
 import { DEFAULT_INVOICE_LABELS, type InvoiceTemplateExtras } from "./invoiceLabels";
 
 // Variables
-import { DEFAULT_LOCALE, DEFAULT_STAMP_SRC, dirForLocale } from "@/lib/variables";
+import {
+    DEFAULT_LOCALE,
+    DEFAULT_LOGO_SRC,
+    DEFAULT_STAMP_SRC,
+    dirForLocale,
+} from "@/lib/variables";
 import {
     densityScale,
     fontStack,
@@ -49,6 +54,9 @@ export function templateCtx(data: TemplateProps): PartCtx {
          */
         stampSrc:
             data.details?.stamp || (data.defaultStamp ?? DEFAULT_STAMP_SRC),
+        // Same rule as the stamp: the user's own logo wins, then the default.
+        logoSrc:
+            data.details?.invoiceLogo || (data.defaultLogo ?? DEFAULT_LOGO_SRC),
     };
 }
 

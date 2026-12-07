@@ -31,6 +31,7 @@ import { PDF_TAILWIND_CSS } from "@/lib/pdfStyles.generated";
 // Browser
 import { withPdfPage } from "./pdfPage";
 import { resolveDefaultStamp } from "./defaultStamp";
+import { resolveDefaultLogo } from "./defaultLogo";
 import { getCachedPdf, pdfCacheKey, setCachedPdf } from "./pdfCache";
 
 // Types
@@ -86,6 +87,10 @@ export async function generatePdfService(req: NextRequest) {
         const defaultStamp = body.details.stamp
             ? undefined
             : await resolveDefaultStamp(req.nextUrl.origin);
+        // Likewise for the letterhead logo.
+        const defaultLogo = body.details.invoiceLogo
+            ? undefined
+            : await resolveDefaultLogo(req.nextUrl.origin);
 
         const htmlTemplate = ReactDOMServer.renderToStaticMarkup(
             React.createElement(InvoiceTemplate, {
@@ -96,6 +101,7 @@ export async function generatePdfService(req: NextRequest) {
                 // Already a data URL (or "" for none): Puppeteer renders from a
                 // string and cannot resolve a relative /stamp.png itself.
                 defaultStamp,
+                defaultLogo,
             })
         );
 

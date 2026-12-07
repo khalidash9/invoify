@@ -205,15 +205,26 @@ export const DEFAULT_STAMP_SRC =
   process.env.NEXT_PUBLIC_STAMP_URL || "/stamp.png";
 
 /**
+ * The default letterhead logo, printed in the header of every invoice unless
+ * the user uploads a replacement in the Summary step.
+ *
+ * Same contract as DEFAULT_STAMP_SRC: a path under public/ or an absolute https
+ * URL, loaded as-is by the browser preview and resolved to a data URL by the
+ * PDF route (see services/invoice/server/defaultLogo.ts).
+ */
+export const DEFAULT_LOGO_SRC =
+  process.env.NEXT_PUBLIC_LOGO_URL || "/logo.png";
+
+/**
  * Form defaults
  */
 export const FORM_DEFAULT_VALUES = {
   sender: {
-    name: "",
-    city: "",
-    country: "",
-    email: "",
-    phone: "",
+    name: "خالد عبدالله للاستشارات",
+    city: "الرياض",
+    country: "السعودية",
+    email: "info@qzzkc.com",
+    phone: "+966 53 096 3083",
     customInputs: [],
   },
   receiver: {
@@ -261,7 +272,7 @@ export const FORM_DEFAULT_VALUES = {
     // `as const` so fontId/density keep their literal types and satisfy the
     // enums in ThemeSchema rather than widening to string.
     theme: {
-      accentColor: "#4F46E5",
+      accentColor: "#14213D",
       fontId: "outfit",
       density: "comfortable",
     } as const,

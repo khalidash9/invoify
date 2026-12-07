@@ -7,7 +7,7 @@ const nextConfig = {
     // services/invoice/server/defaultStamp.ts). public/ is not bundled into
     // serverless functions on its own, so the file is traced in explicitly.
     outputFileTracingIncludes: {
-        "/api/invoice/generate": ["./public/stamp.png"],
+        "/api/invoice/generate": ["./public/stamp.png", "./public/logo.png"],
     },
     webpack: (config) => {
         config.module.rules.push({
