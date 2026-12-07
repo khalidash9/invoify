@@ -39,6 +39,9 @@ import { secretsMatch } from "@/lib/server/secretAuth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// The notice to Make (with the invoice PDF made first) runs after the answer
+// but inside this limit; same as the PDF route's.
+export const maxDuration = 60;
 
 /** A bank SMS is a few hundred bytes. */
 const MAX_BODY_BYTES = 8 * 1024;

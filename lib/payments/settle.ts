@@ -5,7 +5,10 @@
  *   - the invoice is filed in the archive and the client's last contact is
  *     refreshed;
  *   - the order page gets رابط الفاتورة, مرجع إثبات الدفع, مصدر تأكيد الدفع,
- *     وقت تأكيد الدفع, حالة الدفع "مدفوع ومؤكد" and an audit note.
+ *     وقت تأكيد الدفع, حالة الدفع "مدفوع ومؤكد" and an audit note;
+ *   - once that is written, Make is told, without waiting for it, so it can
+ *     mark the order's row in the Google Sheet, with the invoice as a PDF (see
+ *     `notifySheet.ts`).
  *
  * Server only.
  */
@@ -19,6 +22,7 @@ import {
     upsertClient,
 } from "../notion/registry";
 import { amountParam, buildAuditNote, buildInvoiceUrl } from "../rajhi/flow";
+import { notifySheetOfPayment } from "./notifySheet";
 
 const NO_NAME = "عميل";
 
@@ -147,6 +151,16 @@ export async function settleOrderPaid(
                 evidenceText: details.evidenceText,
                 outcome: details.outcome,
             }),
+        });
+
+        // Only here, once the order is written: an order that was already
+        // settled, or whose settling failed above, tells Make nothing. Not
+        // awaited and never throws, so it cannot hold up or fail the settle.
+        notifySheetOfPayment({
+            order: current,
+            paymentSource: source,
+            confirmedAt: now,
+            invoiceUrl,
         });
 
         return {

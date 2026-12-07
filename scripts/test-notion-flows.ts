@@ -17,6 +17,11 @@ import {
     MANUAL_PAYMENT_SOURCE,
     findOrderByNumber,
 } from "../lib/notion/registry";
+import { setInvoicePdfRendererForTests } from "../lib/payments/invoicePdf";
+import {
+    type SheetPayload,
+    setSheetSenderForTests,
+} from "../lib/payments/notifySheet";
 import { settleOrderPaid } from "../lib/payments/settle";
 import { smsRef } from "../lib/rajhi/flow";
 import { normalizeSmsText } from "../lib/rajhi/parseSms";
@@ -45,6 +50,13 @@ delete process.env.INVOICE_BASE_URL;
 // No mail here (test-payment-confirm.ts covers the owner's emails): with no
 // OWNER_EMAIL nothing is sent and nothing but the orders is written.
 delete process.env.OWNER_EMAIL;
+// The notice to Make (test-payment-confirm.ts covers it in full) is on for the
+// whole run, so every order settled below is announced to a fake sender. These
+// are dummy values; nothing here can reach a real webhook.
+const MAKE_URL = "https://hook.eu2.make.com/flows-test-hook";
+const MAKE_TOKEN = "flows-sheet-token-0123456789";
+process.env.MAKE_SHEET_WEBHOOK_URL = MAKE_URL;
+process.env.MAKE_SHEET_TOKEN = MAKE_TOKEN;
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -71,6 +83,29 @@ function check(label: string, actual: unknown, expected: unknown) {
 
 const fake = new FakeNotion();
 setNotionClientForTests(fake.client as unknown as Client);
+
+/** Every notice the fake sender (Make's side) was handed. */
+const sheetCalls: Array<{ url: string; payload: SheetPayload }> = [];
+setSheetSenderForTests(async (url, payload) => {
+    sheetCalls.push({ url, payload });
+});
+const noticesFor = (orderId: string) =>
+    sheetCalls.filter((call) => call.payload.order_id === orderId);
+
+/**
+ * The invoice numbers the fake renderer (in place of Chromium) was asked to
+ * make an invoice for. Its "PDF" says which invoice it is.
+ */
+const pdfInvoices: string[] = [];
+setInvoicePdfRendererForTests(async (body) => {
+    pdfInvoices.push(body.details.invoiceNumber);
+    return new TextEncoder().encode(
+        `%PDF-1.4\n% fake invoice ${body.details.invoiceNumber}\n`
+    );
+});
+
+/** A notice is made after the answer, once its PDF is: give it time to arrive. */
+const drain = () => new Promise<void>((resolve) => setTimeout(resolve, 15));
 
 async function main() {
     const sync = (await import("../app/api/orders/sync/route")).POST;
@@ -103,12 +138,15 @@ async function main() {
         body: unknown,
         headers: Record<string, string> = { "x-sync-secret": SYNC_SECRET }
     ) => post(sync, body, { headers });
-    const smsPost = (text: string, extra: Json = {}) =>
-        post(
+    const smsPost = async (text: string, extra: Json = {}) => {
+        const answer = await post(
             rajhi,
             { text, ...extra },
             { headers: { "x-webhook-secret": WEBHOOK_SECRET } }
         );
+        await drain();
+        return answer;
+    };
 
     const prop = (page: FakePage | undefined, name: string) =>
         textOfProp(page?.properties[name]);
@@ -159,6 +197,7 @@ async function main() {
             },
             new Date(Date.now() - hoursAgo * 3_600_000)
         );
+        await drain();
     };
 
     // -----------------------------------------------------------------------
@@ -721,6 +760,45 @@ async function main() {
             Boolean(client?.properties["تاريخ آخر تواصل"].date.start),
             true
         );
+
+        // Make is told, once, that this order is paid by a bank SMS
+        const told = noticesFor("ORD-1");
+        const sent = told[0];
+        check("Make is told once", told.length, 1);
+        check("... at the webhook", sent?.url, MAKE_URL);
+        check(
+            "... with exactly the agreed fields (the invoice PDF's two included)",
+            Object.keys(sent?.payload ?? {})
+                .sort()
+                .join(","),
+            "confirmed_at,invoice_filename,invoice_pdf_base64,order_id,order_type,payment_status,sheet_token,source"
+        );
+        check("... order_type", sent?.payload.order_type, "payment_confirmed");
+        check("... order_id", sent?.payload.order_id, "ORD-1");
+        check(
+            "... payment_status",
+            sent?.payload.payment_status,
+            "مدفوع ومؤكد"
+        );
+        check("... source: a bank SMS", sent?.payload.source, "sms");
+        check("... sheet_token", sent?.payload.sheet_token, MAKE_TOKEN);
+        check(
+            "... confirmed_at is the time written to the order",
+            sent?.payload.confirmed_at,
+            page?.properties["وقت تأكيد الدفع"].date.start
+        );
+        check(
+            "... the invoice PDF is the one made for this order",
+            Buffer.from(sent?.payload.invoice_pdf_base64 ?? "", "base64")
+                .toString()
+                .split("\n")[1],
+            "% fake invoice ORD-1"
+        );
+        check(
+            "... and is named after the order and the client",
+            sent?.payload.invoice_filename,
+            "ORD-1 - محمد أحمد.pdf"
+        );
     }
 
     console.log("\nWebhook: the same SMS again changes nothing");
@@ -741,6 +819,7 @@ async function main() {
         const crlf = await smsPost(firstSms.split("\n").join("\r\n"));
         check("CRLF copy: alreadyProcessed", crlf.body.alreadyProcessed, true);
         check("no new pages", fake.pages.size, pagesBefore);
+        check("neither tells Make again", noticesFor("ORD-1").length, 1);
     }
 
     console.log(
@@ -766,6 +845,11 @@ async function main() {
         check(
             "order page rebuilt once",
             fake.childPagesTitled("ORD-1 - محمد أحمد").length,
+            1
+        );
+        check(
+            "completing the archive tells Make nothing",
+            noticesFor("ORD-1").length,
             1
         );
     }
@@ -795,6 +879,12 @@ async function main() {
             "one archive root",
             fake.childPagesTitled("فواتير العملاء").length,
             1
+        );
+        check("Make is told once", noticesFor("ORD-9").length, 1);
+        check(
+            "... by a bank SMS",
+            noticesFor("ORD-9")[0]?.payload.source,
+            "sms"
         );
     }
 
@@ -846,6 +936,7 @@ async function main() {
                 prop(fake.order(id), "حالة الدفع"),
                 "بانتظار التحويل البنكي"
             );
+            check(`Make is told nothing of ${id}`, noticesFor(id).length, 0);
         }
     }
 
@@ -888,6 +979,12 @@ async function main() {
             "بانتظار التحويل البنكي"
         );
 
+        check(
+            "one shared word: Make is told nothing",
+            noticesFor("ORD-10").length,
+            0
+        );
+
         // two words are enough, even when "عبد الله" is written joined
         const twoWords = sms("99", {
             name: "ريم عبدالله",
@@ -901,6 +998,11 @@ async function main() {
             "... with the SMS reference",
             prop(page, "مرجع إثبات الدفع"),
             smsRef(normalizeSmsText(twoWords))
+        );
+        check(
+            "Make is told once, and only for the settling SMS",
+            noticesFor("ORD-10").length,
+            1
         );
     }
 
@@ -963,6 +1065,7 @@ async function main() {
             prop(page, "حالة الدفع"),
             "بانتظار التحويل البنكي"
         );
+        check("Make is told nothing", noticesFor("ORD-11").length, 0);
     }
 
     console.log("\nWebhook: a relative's name does not settle the order");
@@ -1000,6 +1103,7 @@ async function main() {
             prop(fake.order("ORD-12"), "رابط الفاتورة"),
             ""
         );
+        check("Make is told nothing", noticesFor("ORD-12").length, 0);
     }
 
     console.log(
@@ -1033,6 +1137,22 @@ async function main() {
             "... with the MANUAL- reference",
             prop(a, "مرجع إثبات الدفع"),
             "MANUAL-ORD-A"
+        );
+        check("... and Make was told once", noticesFor("ORD-A").length, 1);
+        check(
+            "... as the owner's own confirmation",
+            noticesFor("ORD-A")[0]?.payload.source,
+            "manual"
+        );
+        check(
+            "... at the time written to the order (2 hours ago)",
+            noticesFor("ORD-A")[0]?.payload.confirmed_at,
+            a?.properties["وقت تأكيد الدفع"].date.start
+        );
+        check(
+            "ORD-B, not confirmed: Make is told nothing",
+            noticesFor("ORD-B").length,
+            0
         );
 
         const late = sms("490", {
@@ -1129,6 +1249,11 @@ async function main() {
             prop(b, "رابط الفاتورة") + prop(b, "مرجع إثبات الدفع"),
             ""
         );
+        check(
+            "the late SMS, its repeats and the second one tell Make nothing more",
+            noticesFor("ORD-A").length + noticesFor("ORD-B").length,
+            1
+        );
     }
 
     console.log(
@@ -1177,6 +1302,23 @@ async function main() {
             prop(fake.order("ORD-D"), "ملاحظات").includes("نص الرسالة:"),
             true
         );
+
+        // each was announced once, when the owner confirmed it, and the SMS
+        // (left for the owner, or linked) added nothing
+        for (const id of ["ORD-C", "ORD-D"]) {
+            const told = noticesFor(id);
+            check(`${id}: Make was told once`, told.length, 1);
+            check(
+                `${id}: ... by the owner's confirmation`,
+                told[0]?.payload.source,
+                "manual"
+            );
+            check(
+                `${id}: ... at the time written to the order`,
+                told[0]?.payload.confirmed_at,
+                fake.order(id)?.properties["وقت تأكيد الدفع"].date.start
+            );
+        }
     }
 
     console.log(
@@ -1222,6 +1364,17 @@ async function main() {
             "ORD-F: no SMS text in the notes",
             prop(fake.order("ORD-F"), "ملاحظات").includes("نص الرسالة:"),
             false
+        );
+        check(
+            "ORD-E (open): Make is told nothing",
+            noticesFor("ORD-E").length,
+            0
+        );
+        check(
+            "ORD-F (confirmed by hand): Make was told once, by the owner",
+            noticesFor("ORD-F").length === 1 &&
+                noticesFor("ORD-F")[0].payload.source === "manual",
+            true
         );
     }
 
@@ -1282,6 +1435,11 @@ async function main() {
             other.body.reason,
             "No matching open order found in Notion"
         );
+        check(
+            "parked, repeated and passed over: Make is told nothing",
+            noticesFor("ORD-4").length,
+            0
+        );
         delete process.env.AUTO_CONFIRM_MAX_AMOUNT;
     }
 
@@ -1302,6 +1460,11 @@ async function main() {
         check(
             "settled once",
             fake.childPagesTitled("ORD-5 - ليلى القحطاني").length,
+            1
+        );
+        check(
+            "Make is told once, although a Notion call was retried",
+            noticesFor("ORD-5").length,
             1
         );
 
@@ -1342,6 +1505,11 @@ async function main() {
             logText.includes(WEBHOOK_SECRET) || logText.includes(SYNC_SECRET),
             false
         );
+        check(
+            "a request that failed tells Make nothing",
+            noticesFor("ORD-6").length,
+            0
+        );
     }
 
     console.log(
@@ -1377,6 +1545,83 @@ async function main() {
             "double-escaped copy is the same SMS",
             again.body.alreadyProcessed,
             true
+        );
+        check("Make is told once", noticesFor("ORD-7").length, 1);
+    }
+
+    console.log("\nNotice to Make: everything it was told in this run");
+    {
+        const told = sheetCalls.map((call) => call.payload.order_id);
+        const page = (id: string) => fake.order(id);
+        const excluded = [
+            "family-financial-plan",
+            "personal-financial-plan",
+            "private-financial-consulting",
+        ];
+        check(
+            "exactly the orders settled by the owner or by a bank SMS",
+            [...told].sort().join(","),
+            "ORD-1,ORD-10,ORD-5,ORD-7,ORD-9,ORD-A,ORD-C,ORD-D,ORD-F"
+        );
+        check("none twice", new Set(told).size, told.length);
+        check(
+            "an invoice was made for exactly those orders, once each",
+            [...pdfInvoices].sort().join(","),
+            [...told].sort().join(",")
+        );
+        check(
+            "every notice carries the PDF of its own order",
+            sheetCalls.filter(
+                (call) =>
+                    Buffer.from(call.payload.invoice_pdf_base64 ?? "", "base64")
+                        .toString()
+                        .split("\n")[1] !==
+                        `% fake invoice ${call.payload.order_id}` ||
+                    !call.payload.invoice_filename?.startsWith(
+                        `${call.payload.order_id} - `
+                    )
+            ).length,
+            0
+        );
+        check(
+            "all to the one webhook with the one token",
+            sheetCalls.filter(
+                (call) =>
+                    call.url !== MAKE_URL ||
+                    call.payload.sheet_token !== MAKE_TOKEN
+            ).length,
+            0
+        );
+        check(
+            "every one is paid, with an invoice link",
+            told.filter(
+                (id) =>
+                    prop(page(id), "حالة الدفع") !== "مدفوع ومؤكد" ||
+                    prop(page(id), "رابط الفاتورة") === ""
+            ).length,
+            0
+        );
+        check(
+            "the source sent is the source written",
+            sheetCalls.filter(
+                (call) =>
+                    call.payload.source !==
+                    (prop(page(call.payload.order_id), "مصدر تأكيد الدفع") ===
+                    "رسالة بنك الراجحي"
+                        ? "sms"
+                        : "manual")
+            ).length,
+            0
+        );
+        check(
+            "none is a test order or an excluded item",
+            told.filter(
+                (id) =>
+                    flag(page(id), "اختبار") ||
+                    prop(page(id), "اسم العميل").includes("اختبار") ||
+                    excluded.includes(prop(page(id), "معرف المنتج أو الخدمة"))
+            ).length,
+            0
         );
     }
 

@@ -29,6 +29,9 @@ import { getClientKey, rateLimit } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// The notice to Make (with the invoice PDF made first) runs after the answer
+// but inside this limit; same as the PDF route's.
+export const maxDuration = 60;
 
 /** Four hidden fields; 4 KB is far more than the form ever sends. */
 const MAX_FORM_BYTES = 4 * 1024;

@@ -9,18 +9,47 @@
  * Exits with status 1 when any check fails.
  */
 
+// First, so that Next's request scope can be entered (see the last checks).
+import "./fakes/nextRuntime";
+
 import { createHmac } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 import { type Client } from "@notionhq/client";
 import { NextRequest } from "next/server";
+// Only to give the notice to Make a request to run inside; see the last checks.
+import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
 
 import { archiveFolders } from "../lib/notion/archive";
 import { setNotionClientForTests } from "../lib/notion/client";
+import {
+    MANUAL_PAYMENT_SOURCE,
+    findOrderByNumber,
+} from "../lib/notion/registry";
+import {
+    MAX_PDF_BYTES,
+    invoiceBodyFromLink,
+    invoiceFilename,
+    makeInvoicePdf,
+    setInvoicePdfRendererForTests,
+} from "../lib/payments/invoicePdf";
 import { signPaymentToken } from "../lib/payments/link";
-import { smsRef } from "../lib/rajhi/flow";
+import {
+    SHEET_TIMEOUT_MS,
+    type SheetPayload,
+    SheetWebhookError,
+    postToMake,
+    setSheetSenderForTests,
+} from "../lib/payments/notifySheet";
+import { settleOrderPaid } from "../lib/payments/settle";
+import { buildInvoiceUrl, smsRef } from "../lib/rajhi/flow";
 import { normalizeSmsText } from "../lib/rajhi/parseSms";
+import { InvoiceSchema } from "../lib/schemas";
 import { type Mail, setMailerForTests } from "../lib/server/mailer";
+import { applyPrefill, prefillFromQuery } from "../lib/urlPrefill";
+import { FORM_DEFAULT_VALUES } from "../lib/variables";
+import type { InvoiceType } from "../types";
 import { FakeNotion, type FakePage, textOfProp } from "./fakes/fakeNotion";
 
 // ---------------------------------------------------------------------------
@@ -49,6 +78,13 @@ for (const name of [
 ]) {
     delete process.env[name];
 }
+// The notice to Make is on for the whole run, so every order settled below is
+// announced to the fake sender (the last checks turn it off where they need it
+// off). These are dummy values; nothing here can reach a real webhook.
+const MAKE_URL = "https://hook.eu2.make.com/sheet-test-hook";
+const MAKE_TOKEN = "sheet-token-test-0123456789";
+process.env.MAKE_SHEET_WEBHOOK_URL = MAKE_URL;
+process.env.MAKE_SHEET_TOKEN = MAKE_TOKEN;
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -87,6 +123,72 @@ setMailerForTests(async (mail) => {
     }
     outbox.push(mail);
 });
+
+/** Every notice the fake sender (Make's side) was handed, and how it behaves. */
+type SheetCall = { url: string; payload: SheetPayload };
+const sheetCalls: SheetCall[] = [];
+let sheetMode: "ok" | "fail" | "throw" | "hang" = "ok";
+setSheetSenderForTests((url, payload) => {
+    sheetCalls.push({ url, payload });
+    // The error text names the address and the token, to show they are not logged.
+    const text = `no answer from ${url} for ${payload.sheet_token}`;
+    if (sheetMode === "throw") {
+        throw Object.assign(new Error(text), { code: "ENETUNREACH" });
+    }
+    if (sheetMode === "fail") {
+        return Promise.reject(
+            Object.assign(new Error(text), { code: "ECONNRESET" })
+        );
+    }
+    // Make never answers.
+    if (sheetMode === "hang") return new Promise<void>(() => undefined);
+    return Promise.resolve();
+});
+const callsFor = (orderId: string) =>
+    sheetCalls.filter((call) => call.payload.order_id === orderId);
+/** Time for a notice that starts after a settle, and for logging its failure. */
+const drain = () => new Promise<void>((resolve) => setTimeout(resolve, 15));
+
+/**
+ * Every invoice the fake renderer (in place of Chromium) was asked to make, and
+ * how it behaves. Its "PDF" says which invoice it is, so a notice can be tied to
+ * the order it was made for.
+ */
+type PdfCall = { body: InvoiceType; locale: string; origin: string };
+const pdfCalls: PdfCall[] = [];
+type PdfMode = "ok" | "fail" | "hang" | "junk" | "huge";
+let pdfMode: PdfMode = "ok";
+/** What the renderers that are "hanging" wait on: calling these lets them go on. */
+const hungPdfs: Array<() => void> = [];
+const releaseHungPdfs = () => hungPdfs.splice(0).forEach((go) => go());
+const fakePdf = (invoiceNumber: string) =>
+    new TextEncoder().encode(`%PDF-1.4\n% fake invoice ${invoiceNumber}\n`);
+setInvoicePdfRendererForTests(async (body, locale, origin) => {
+    pdfCalls.push({ body, locale, origin });
+    if (pdfMode === "fail") {
+        // The text has the client in it, to show that it is not logged.
+        throw Object.assign(
+            new Error(
+                `Chromium crashed on ${body.receiver.name} ${body.receiver.email} ${body.receiver.phone}`
+            ),
+            { code: "EPIPE" }
+        );
+    }
+    if (pdfMode === "hang") {
+        await new Promise<void>((resolve) => void hungPdfs.push(resolve));
+    }
+    if (pdfMode === "junk") {
+        return new TextEncoder().encode("<html>not a pdf</html>");
+    }
+    if (pdfMode === "huge") {
+        const bytes = new Uint8Array(MAX_PDF_BYTES + 1);
+        bytes.set(fakePdf("huge"));
+        return bytes;
+    }
+    return fakePdf(body.details.invoiceNumber);
+});
+const pdfCallsFor = (orderId: string) =>
+    pdfCalls.filter((call) => call.body.details.invoiceNumber === orderId);
 
 async function main() {
     const sync = (await import("../app/api/orders/sync/route")).POST;
@@ -1905,6 +2007,1497 @@ async function main() {
             "the one the ranking keeps out is not listed",
             open.filter((id) => mail.html.includes(id)).length,
             5
+        );
+    }
+
+    // =========================================================================
+    // The notice to Make that marks the order's row in the Google Sheet. The
+    // fake sender (at the top) stands in for Make. It has been on since the
+    // first order, so every settle above went through it too: the last checks
+    // look at everything it was told.
+    const PAID = "مدفوع ومؤكد";
+    const SHEET_KEYS =
+        "confirmed_at,order_id,order_type,payment_status,sheet_token,source";
+    const SHEET_KEYS_WITH_PDF =
+        "confirmed_at,invoice_filename,invoice_pdf_base64,order_id,order_type,payment_status,sheet_token,source";
+    const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+    const confirmedAtOf = (orderId: string): string | undefined =>
+        fake.order(orderId)?.properties["وقت تأكيد الدفع"]?.date?.start;
+    const press = (form: Record<string, string>, ip: string) =>
+        confirmPost(form, { ip });
+    const setEnv = (name: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    };
+
+    /** A new order, with the link and the form of the button in its owner mail. */
+    async function openOrder(
+        id: string,
+        item: string,
+        name: string,
+        phone: string,
+        extra: Record<string, unknown> = {}
+    ) {
+        await syncPost(order(id, item, { Name: name, Phone: phone, ...extra }));
+        const link = linkOf(outbox[outbox.length - 1]);
+        return { path: pathOf(link), form: formOf(link) };
+    }
+
+    /** Settles the order as the owner's button does, without the page. */
+    async function settleDirect(orderId: string) {
+        const current = await findOrderByNumber(orderId);
+        if (!current || current.amount === null) throw new Error(orderId);
+        return settleOrderPaid(
+            current,
+            MANUAL_PAYMENT_SOURCE,
+            `MANUAL-${orderId}`,
+            {
+                amountHalalas: current.amount * 100,
+                remitter: null,
+                transferTime: null,
+                evidenceText: null,
+                outcome: "تم إصدار رابط الفاتورة",
+            }
+        );
+    }
+
+    /** `work`'s result, or undefined when it has not finished within `ms`. */
+    async function within<T>(
+        ms: number,
+        work: Promise<T>
+    ): Promise<T | undefined> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const gaveUp = new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), ms);
+        });
+        try {
+            return await Promise.race([work, gaveUp]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /** The error `work` fails with, or null when it succeeds. */
+    async function failureOf(work: Promise<unknown>): Promise<Error | null> {
+        try {
+            await work;
+            return null;
+        } catch (error) {
+            return error as Error;
+        }
+    }
+
+    /**
+     * One notice to Make, checked field by field. With the invoice PDF unless
+     * `withPdf` is false, in which case neither PDF field is there at all.
+     */
+    function checkNotice(
+        who: string,
+        call: SheetCall | undefined,
+        source: "manual" | "sms",
+        withPdf = true
+    ) {
+        const sent = call?.payload;
+        check(`${who}: the webhook URL`, call?.url, MAKE_URL);
+        check(
+            `${who}: exactly the agreed fields`,
+            Object.keys(sent ?? {})
+                .sort()
+                .join(","),
+            withPdf ? SHEET_KEYS_WITH_PDF : SHEET_KEYS
+        );
+        check(`${who}: order_type`, sent?.order_type, "payment_confirmed");
+        check(`${who}: payment_status`, sent?.payment_status, PAID);
+        check(`${who}: source`, sent?.source, source);
+        check(`${who}: sheet_token`, sent?.sheet_token, MAKE_TOKEN);
+        check(
+            `${who}: confirmed_at is ISO 8601 in UTC`,
+            ISO_UTC.test(sent?.confirmed_at ?? ""),
+            true
+        );
+        check(
+            `${who}: confirmed_at is the time written to the order`,
+            sent?.confirmed_at,
+            confirmedAtOf(sent?.order_id ?? "")
+        );
+        if (!withPdf) return;
+
+        const id = sent?.order_id ?? "";
+        const pdf = Buffer.from(sent?.invoice_pdf_base64 ?? "", "base64");
+        check(
+            `${who}: the PDF is the one made for this order`,
+            pdf.toString("utf8"),
+            `%PDF-1.4\n% fake invoice ${id}\n`
+        );
+        check(
+            `${who}: ... in plain Base64`,
+            pdf.toString("base64"),
+            sent?.invoice_pdf_base64
+        );
+        check(
+            `${who}: the file name`,
+            sent?.invoice_filename,
+            `${id} - ${prop(fake.order(id), "اسم العميل")}.pdf`
+        );
+    }
+
+    console.log("\nNotice to Make: the owner's button sends one notice");
+    {
+        const ip = "10.20.0.1";
+        const { path, form } = await openOrder(
+            "ORD-W1",
+            "P5",
+            "وليد الفارس",
+            "0500000101"
+        );
+        check("a new order tells Make nothing", callsFor("ORD-W1").length, 0);
+        const opened = await confirmGet(path, ip);
+        check(
+            "opening the link shows the form",
+            opened.html.includes("<form"),
+            true
+        );
+        await drain();
+        check("... and tells Make nothing", callsFor("ORD-W1").length, 0);
+
+        const pressed = await press(form, ip);
+        check(
+            "pressing the button settles the order",
+            pressed.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W1"), "حالة الدفع"),
+            PAID
+        );
+        await drain();
+        check("Make is told once", callsFor("ORD-W1").length, 1);
+        checkNotice("ORD-W1", callsFor("ORD-W1")[0], "manual");
+
+        const again = await press(form, ip);
+        check(
+            "a second press says it was confirmed before",
+            again.html.includes("تم التأكيد سابقاً"),
+            true
+        );
+        const reopened = await confirmGet(path, ip);
+        check(
+            "so does opening the link afterwards",
+            reopened.html.includes("تم التأكيد سابقاً"),
+            true
+        );
+        const direct = await settleDirect("ORD-W1");
+        check("settling it again is 'already'", direct.status, "already");
+        await drain();
+        check("none of them tells Make again", callsFor("ORD-W1").length, 1);
+    }
+
+    console.log(
+        "\nNotice to Make: two presses at the same moment send one notice"
+    );
+    {
+        const ip = "10.20.0.2";
+        const { form } = await openOrder(
+            "ORD-W2",
+            "P1",
+            "نايف السهلي",
+            "0500000102"
+        );
+        const pages = await Promise.all([press(form, ip), press(form, ip)]);
+        check(
+            "one press settles the order",
+            pages.filter((p) => p.html.includes("تم تأكيد الدفع")).length,
+            1
+        );
+        check(
+            "the other is a repeat",
+            pages.filter((p) => p.html.includes("تم التأكيد سابقاً")).length,
+            1
+        );
+        await drain();
+        check("Make is told once", callsFor("ORD-W2").length, 1);
+    }
+
+    console.log(
+        "\nNotice to Make: a bank SMS that settles an order sends one notice"
+    );
+    {
+        const ip = "10.20.0.3";
+        const { form } = await openOrder(
+            "ORD-W3",
+            "P10",
+            "نوره السبيعي",
+            "0500000103"
+        );
+        const text = bankSms("99", "نوره السبيعي", "26/12/29 09:00");
+        const settled = await smsPost(text);
+        check("the SMS settles the order", settled.body.orderNumber, "ORD-W3");
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W3"), "حالة الدفع"),
+            PAID
+        );
+        await drain();
+        check("Make is told once", callsFor("ORD-W3").length, 1);
+        checkNotice("ORD-W3", callsFor("ORD-W3")[0], "sms");
+
+        const repeat = await smsPost(text);
+        check(
+            "the same SMS again: alreadyProcessed",
+            repeat.body.alreadyProcessed,
+            true
+        );
+        const crlf = await smsPost(text.split("\n").join("\r\n"));
+        check(
+            "... with other line breaks too",
+            crlf.body.alreadyProcessed,
+            true
+        );
+        const late = await press(form, ip);
+        check(
+            "the owner's button afterwards: confirmed before",
+            late.html.includes("تم التأكيد سابقاً"),
+            true
+        );
+        await drain();
+        check("none of them tells Make again", callsFor("ORD-W3").length, 1);
+    }
+
+    console.log("\nNotice to Make: nothing is sent without usable settings");
+    {
+        const ip = "10.20.0.4";
+        const cases: Array<[string, string, string | undefined]> = [
+            ["no URL", "MAKE_SHEET_WEBHOOK_URL", undefined],
+            ["no token", "MAKE_SHEET_TOKEN", undefined],
+            ["a blank URL", "MAKE_SHEET_WEBHOOK_URL", "   "],
+            ["a blank token", "MAKE_SHEET_TOKEN", "   "],
+            [
+                "an http URL",
+                "MAKE_SHEET_WEBHOOK_URL",
+                "http://hook.eu2.make.com/x",
+            ],
+            [
+                "a URL without a scheme",
+                "MAKE_SHEET_WEBHOOK_URL",
+                "hook.eu2.make.com/x",
+            ],
+            ["text that is not a URL", "MAKE_SHEET_WEBHOOK_URL", "not a url"],
+        ];
+        for (const [index, [label, name, value]] of cases.entries()) {
+            const id = `ORD-W${10 + index}`;
+            const { form } = await openOrder(
+                id,
+                "P7",
+                "هشام الحارثي",
+                `05000001${10 + index}`
+            );
+            const saved = process.env[name];
+            setEnv(name, value);
+            const pressed = await press(form, ip);
+            setEnv(name, saved);
+            await drain();
+            check(
+                `${label}: the order is settled all the same`,
+                pressed.html.includes("تم تأكيد الدفع") &&
+                    prop(fake.order(id), "حالة الدفع") === PAID,
+                true
+            );
+            check(`${label}: Make is told nothing`, callsFor(id).length, 0);
+            check(
+                `${label}: no invoice PDF is made either`,
+                pdfCallsFor(id).length,
+                0
+            );
+        }
+        check(
+            "the settings are back",
+            process.env.MAKE_SHEET_WEBHOOK_URL === MAKE_URL &&
+                process.env.MAKE_SHEET_TOKEN === MAKE_TOKEN,
+            true
+        );
+    }
+
+    console.log(
+        "\nNotice to Make: nothing is sent for a test order or an excluded item"
+    );
+    {
+        // The routes refuse these before they settle anything, so they are
+        // settled directly here, which is the only way they could get there.
+        const tick = (id: string, ticked: boolean) => {
+            fake.order(id)!.properties["اختبار"] = {
+                type: "checkbox",
+                checkbox: ticked,
+            };
+        };
+        await syncPost(
+            order("ORD-W20", "P5", { Name: "ماجد الرشيد", Phone: "0500000120" })
+        );
+        tick("ORD-W20", true);
+        await syncPost(
+            order("ORD-W21", "P5", { Name: "ماجد اختبار", Phone: "0500000121" })
+        );
+        tick("ORD-W21", false);
+        await syncPost(
+            order("ORD-W22", "P5", {
+                Name: "ماجد الرشيد",
+                Phone: "0500000122",
+                Notes: "طلب اختبار",
+            })
+        );
+        tick("ORD-W22", false);
+        fake.seed("ds-db-orders", {
+            "رقم الطلب": { title: [{ text: { content: "ORD-W23" } }] },
+            "اسم العميل": { rich_text: [{ text: { content: "ماجد الرشيد" } }] },
+            "معرف المنتج أو الخدمة": {
+                rich_text: [{ text: { content: "personal-financial-plan" } }],
+            },
+            المبلغ: { number: 149 },
+            "حالة الدفع": { select: { name: "بانتظار التحويل البنكي" } },
+            اختبار: { checkbox: false },
+        });
+        await syncPost(
+            order("ORD-W24", "P5", { Name: "ماجد الرشيد", Phone: "0500000124" })
+        );
+
+        const cases: Array<[string, string, boolean]> = [
+            ["the test box ticked", "ORD-W20", false],
+            ["a test marker in the name (box not ticked)", "ORD-W21", false],
+            ["a test marker in the notes (box not ticked)", "ORD-W22", false],
+            ["an excluded item", "ORD-W23", false],
+            ["an ordinary order, for comparison", "ORD-W24", true],
+        ];
+        for (const [label, id, told] of cases) {
+            const result = await settleDirect(id);
+            await drain();
+            check(`${label}: settled`, result.status, "settled");
+            check(`${label}: paid`, prop(fake.order(id), "حالة الدفع"), PAID);
+            check(
+                `${label}: Make is told ${told ? "once" : "nothing"}`,
+                callsFor(id).length,
+                told ? 1 : 0
+            );
+            check(
+                `${label}: the invoice PDF is ${told ? "made once" : "not made"}`,
+                pdfCallsFor(id).length,
+                told ? 1 : 0
+            );
+        }
+    }
+
+    console.log(
+        "\nNotice to Make: not for an SMS that only parks, links or leaves an order"
+    );
+    {
+        const ip = "10.20.0.5";
+
+        // above the automatic maximum: the order is parked for the owner
+        process.env.AUTO_CONFIRM_MAX_AMOUNT = "100";
+        const parkedOrder = await openOrder(
+            "ORD-W30",
+            "P8",
+            "عبدالعزيز المنصور",
+            "0500000130"
+        );
+        const parkedSms = bankSms("179", "عبدالعزيز المنصور", "26/12/29 10:00");
+        const parked = await smsPost(parkedSms);
+        const parkedAgain = await smsPost(parkedSms);
+        delete process.env.AUTO_CONFIRM_MAX_AMOUNT;
+        check("parked for the owner", parked.body.needsOwnerReview, true);
+        check(
+            "... the order waits for the owner",
+            prop(fake.order("ORD-W30"), "حالة الدفع"),
+            "بانتظار تأكيد المالك"
+        );
+        check(
+            "... the same SMS again is a repeat",
+            parkedAgain.body.alreadyProcessed,
+            true
+        );
+        await drain();
+        check("... Make is told nothing", callsFor("ORD-W30").length, 0);
+        check(
+            "... and no invoice PDF is made",
+            pdfCallsFor("ORD-W30").length,
+            0
+        );
+        const confirmed = await press(parkedOrder.form, ip);
+        check(
+            "the owner then confirms it",
+            confirmed.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        await drain();
+        check("... and now Make is told once", callsFor("ORD-W30").length, 1);
+        checkNotice("ORD-W30", callsFor("ORD-W30")[0], "manual");
+        check("... with one invoice PDF", pdfCallsFor("ORD-W30").length, 1);
+
+        // the owner confirmed first, and the bank's SMS comes late
+        const adopted = await openOrder(
+            "ORD-W31",
+            "P9",
+            "ثامر العنزي",
+            "0500000131"
+        );
+        await press(adopted.form, ip);
+        await drain();
+        check(
+            "confirmed by hand: Make is told once",
+            callsFor("ORD-W31").length,
+            1
+        );
+        const lateSms = bankSms("299", "ثامر العنزي", "26/12/29 11:00");
+        const linked = await smsPost(lateSms);
+        check("the late SMS is linked, not settled", linked.body.adopted, true);
+        check("... to that order", linked.body.orderNumber, "ORD-W31");
+        const linkedAgain = await smsPost(lateSms);
+        check(
+            "... and a repeat of it is a repeat",
+            linkedAgain.body.alreadyProcessed,
+            true
+        );
+        await drain();
+        check(
+            "neither tells Make again, and it is still the owner's notice",
+            callsFor("ORD-W31").length === 1 &&
+                callsFor("ORD-W31")[0].payload.source === "manual",
+            true
+        );
+        check(
+            "... and no second invoice PDF is made",
+            pdfCallsFor("ORD-W31").length,
+            1
+        );
+
+        // left for the owner: no open order has this name
+        const before = sheetCalls.length;
+        const pdfsBefore = pdfCalls.length;
+        const left = await smsPost(
+            bankSms("129", "زائر مجهول الاسم", "26/12/29 12:00")
+        );
+        await drain();
+        check("left for the owner", left.body.needsOwnerReview, true);
+        check("... Make is told nothing", sheetCalls.length - before, 0);
+        check("... no invoice PDF is made", pdfCalls.length - pdfsBefore, 0);
+    }
+
+    console.log(
+        "\nNotice to Make: nothing is sent when settling fails, one when the repeat works"
+    );
+    {
+        const ip = "10.20.0.6";
+        const logged: unknown[][] = [];
+        const original = console.error;
+
+        // the archive cannot be written
+        const archive = await openOrder(
+            "ORD-W32",
+            "P1",
+            "فيصل الهاجري",
+            "0500000132"
+        );
+        console.error = (...args: unknown[]) => void logged.push(args);
+        fake.failNext("pages.create", 500, 3);
+        const failed = await press(archive.form, ip);
+        await drain();
+        console.error = original;
+        check("the press fails", failed.status, 500);
+        check("the order is as it was", untouched("ORD-W32"), true);
+        check("Make is told nothing", callsFor("ORD-W32").length, 0);
+        const retry = await press(archive.form, ip);
+        check(
+            "the repeat settles it",
+            retry.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        await drain();
+        check("Make is told once", callsFor("ORD-W32").length, 1);
+
+        // the archive is written and the order itself cannot be
+        const write = await openOrder(
+            "ORD-W33",
+            "P1",
+            "فيصل الهاجري",
+            "0500000133"
+        );
+        for (const page of fake.inSource("ds-db-clients")) {
+            if (prop(page, "مفتاح المزامنة") === "0500000133") {
+                fake.pages.delete(page.id);
+            }
+        }
+        console.error = (...args: unknown[]) => void logged.push(args);
+        fake.failNext("pages.update", 500, 3);
+        const failedWrite = await press(write.form, ip);
+        await drain();
+        console.error = original;
+        check("the press fails", failedWrite.status, 500);
+        check(
+            "the archive page was written",
+            fake.childPagesTitled("ORD-W33 - فيصل الهاجري").length,
+            1
+        );
+        check("... and the order is as it was", untouched("ORD-W33"), true);
+        check("Make is told nothing", callsFor("ORD-W33").length, 0);
+        check("no invoice PDF is made", pdfCallsFor("ORD-W33").length, 0);
+        const retryWrite = await press(write.form, ip);
+        check(
+            "the repeat settles it",
+            retryWrite.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        await drain();
+        check("Make is told once", callsFor("ORD-W33").length, 1);
+        check("with one invoice PDF", pdfCallsFor("ORD-W33").length, 1);
+    }
+
+    console.log("\nNotice to Make: a failing Make never fails the answer");
+    {
+        const ip = "10.20.0.7";
+        const logged: unknown[][] = [];
+        const original = console.error;
+        const hidden = [MAKE_TOKEN, "make.com", "ORD-W4", "سعود", "ريان"];
+
+        // the owner's button, with Make refusing the connection
+        const button = await openOrder(
+            "ORD-W40",
+            "P1",
+            "سعود البلوي",
+            "0500000140"
+        );
+        console.error = (...args: unknown[]) => void logged.push(args);
+        sheetMode = "fail";
+        const pressed = await press(button.form, ip);
+        await drain();
+        sheetMode = "ok";
+        console.error = original;
+        check("the press is answered (200)", pressed.status, 200);
+        check(
+            "... with the success page",
+            pressed.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W40"), "حالة الدفع"),
+            PAID
+        );
+        check("one attempt, no retry", callsFor("ORD-W40").length, 1);
+        const logText = JSON.stringify(logged);
+        check(
+            "logged once, by kind",
+            logged.length === 1 &&
+                logText.includes("[settle:sheet-webhook]") &&
+                logText.includes('"errorClass":"Error"') &&
+                logText.includes('"code":"ECONNRESET"'),
+            true
+        );
+        check(
+            "not the token, the address, the order or the customer",
+            hidden.some((secret) => logText.includes(secret)),
+            false
+        );
+
+        // a bank SMS, with Make refusing the connection
+        await openOrder("ORD-W41", "P10", "ريان الشمراني", "0500000141");
+        logged.length = 0;
+        console.error = (...args: unknown[]) => void logged.push(args);
+        sheetMode = "fail";
+        const sms = await smsPost(
+            bankSms("99", "ريان الشمراني", "26/12/29 13:00")
+        );
+        await drain();
+        sheetMode = "ok";
+        console.error = original;
+        check("the SMS is answered (200)", sms.status, 200);
+        check("... as settled", sms.body.orderNumber, "ORD-W41");
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W41"), "حالة الدفع"),
+            PAID
+        );
+        check("one attempt, no retry", callsFor("ORD-W41").length, 1);
+        check("logged once", logged.length, 1);
+        check(
+            "not the token, the address, the order or the customer",
+            hidden.some((secret) => JSON.stringify(logged).includes(secret)),
+            false
+        );
+
+        // a sender that throws before it even returns a promise
+        const thrown = await openOrder(
+            "ORD-W42",
+            "P1",
+            "تركي المطيري",
+            "0500000142"
+        );
+        logged.length = 0;
+        console.error = (...args: unknown[]) => void logged.push(args);
+        sheetMode = "throw";
+        const afterThrow = await press(thrown.form, ip);
+        await drain();
+        sheetMode = "ok";
+        console.error = original;
+        check(
+            "a throwing sender: the press is answered",
+            afterThrow.status,
+            200
+        );
+        check(
+            "... with the success page",
+            afterThrow.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check("one attempt", callsFor("ORD-W42").length, 1);
+        check(
+            "logged once, by kind",
+            logged.length === 1 &&
+                JSON.stringify(logged).includes('"code":"ENETUNREACH"'),
+            true
+        );
+    }
+
+    console.log("\nNotice to Make: a Make that never answers holds nothing up");
+    {
+        const ip = "10.20.0.8";
+        const stuck = await openOrder(
+            "ORD-W43",
+            "P1",
+            "بدر الخالدي",
+            "0500000143"
+        );
+        await openOrder("ORD-W44", "P10", "منال الدوسري", "0500000144");
+
+        sheetMode = "hang";
+        const pressed = await within(3000, press(stuck.form, ip));
+        const sms = await within(
+            3000,
+            smsPost(bankSms("99", "منال الدوسري", "26/12/29 14:00"))
+        );
+        // the notices are made after the answers: let them reach the sender
+        await drain();
+        sheetMode = "ok";
+        check("the press is answered", pressed?.status, 200);
+        check(
+            "... with the success page",
+            pressed?.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W43"), "حالة الدفع"),
+            PAID
+        );
+        check("the SMS is answered", sms?.status, 200);
+        check("... as settled", sms?.body.orderNumber, "ORD-W44");
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W44"), "حالة الدفع"),
+            PAID
+        );
+        check(
+            "each was handed to Make once",
+            callsFor("ORD-W43").length + callsFor("ORD-W44").length,
+            2
+        );
+    }
+
+    // -- the invoice PDF ------------------------------------------------------
+    const INVOICE_ORIGIN = "https://invoice.qzzkc.com";
+    const sameJson = (a: unknown, b: unknown) =>
+        isDeepStrictEqual(
+            JSON.parse(JSON.stringify(a)),
+            JSON.parse(JSON.stringify(b))
+        );
+    /** Runs `work` with console.error and console.warn collected, not printed. */
+    async function logsOf(work: () => Promise<unknown>): Promise<unknown[][]> {
+        const logged: unknown[][] = [];
+        const { error, warn } = console;
+        console.error = console.warn = (...args: unknown[]) =>
+            void logged.push(args);
+        try {
+            await work();
+        } finally {
+            console.error = error;
+            console.warn = warn;
+        }
+        return logged;
+    }
+
+    console.log("\nNotice to Make: the invoice PDF goes in the same call");
+    {
+        const ip = "10.20.1.1";
+        const { form } = await openOrder(
+            "ORD-W70",
+            "P3",
+            "أنس الشمري",
+            "0500000170",
+            { Service: "بنود العقد وحزمة المزايا", Email: "anas@example.com" }
+        );
+        // the owner has filled in the city on the order's page
+        fake.order("ORD-W70")!.properties["المدينة"] = {
+            type: "rich_text",
+            rich_text: [{ plain_text: "جدة" }],
+        };
+        check("a new order makes no invoice", pdfCallsFor("ORD-W70").length, 0);
+        await press(form, ip);
+        await drain();
+
+        check("one invoice is made", pdfCallsFor("ORD-W70").length, 1);
+        const made = pdfCallsFor("ORD-W70")[0];
+        const body = made?.body;
+        check("... in Arabic", made?.locale, "ar");
+        check(
+            "... for this deployment's own origin",
+            made?.origin,
+            INVOICE_ORIGIN
+        );
+        check(
+            "the invoice number is the order id",
+            body?.details.invoiceNumber,
+            "ORD-W70"
+        );
+        check("the customer's name", body?.receiver.name, "أنس الشمري");
+        check("... email", body?.receiver.email, "anas@example.com");
+        check("... phone", body?.receiver.phone, "0500000170");
+        check("... city", body?.receiver.city, "جدة");
+        check(
+            "... country, as the link fills it in",
+            body?.receiver.country,
+            "السعودية"
+        );
+        check("one item", body?.details.items.length, 1);
+        check(
+            "... named as the order's service",
+            body?.details.items[0].name,
+            "بنود العقد وحزمة المزايا"
+        );
+        check("... one of it", body?.details.items[0].quantity, 1);
+        check(
+            "... at the order's amount",
+            body?.details.items[0].unitPrice,
+            199
+        );
+        check("... which is its total", body?.details.items[0].total, 199);
+        check(
+            "the sub total and the total are that amount",
+            `${body?.details.subTotal}|${body?.details.totalAmount}`,
+            "199|199"
+        );
+        check("in riyals", body?.details.currency, "SAR");
+        check("no total in words", body?.details.totalAmountInWords, "");
+        check("no notes", body?.details.additionalNotes, "");
+        check(
+            "the seller is the page's default seller",
+            sameJson(body?.sender, FORM_DEFAULT_VALUES.sender),
+            true
+        );
+        check(
+            "the theme and the template are the page's defaults",
+            sameJson(
+                [body?.details.theme, body?.details.pdfTemplate],
+                [
+                    FORM_DEFAULT_VALUES.details.theme,
+                    FORM_DEFAULT_VALUES.details.pdfTemplate,
+                ]
+            ),
+            true
+        );
+        check(
+            "no logo and no stamp of its own, so the default ones print",
+            `${body?.details.invoiceLogo}|${body?.details.stamp}`,
+            "|"
+        );
+        // dated with the day of the confirmation in Riyadh
+        const confirmed = new Date(confirmedAtOf("ORD-W70") ?? "");
+        const riyadh = new Date(confirmed.getTime() + 3 * 3_600_000);
+        check(
+            "dated with the day of the confirmation, in Riyadh",
+            body?.details.invoiceDate,
+            new Date(
+                riyadh.getUTCFullYear(),
+                riyadh.getUTCMonth(),
+                riyadh.getUTCDate(),
+                12
+            ).toLocaleDateString("en-US", {
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+            })
+        );
+
+        check("Make is told once", callsFor("ORD-W70").length, 1);
+        checkNotice("ORD-W70", callsFor("ORD-W70")[0], "manual");
+
+        // an order as the website sends it: no city, and an email the form
+        // would refuse (over 30 characters). The PDF is made all the same.
+        const longEmail = "reema.alotaibi.the.long.address@example.com";
+        const lean = await openOrder(
+            "ORD-W71",
+            "P1",
+            "ريما العتيبي",
+            "0500000171",
+            {
+                Email: longEmail,
+            }
+        );
+        await press(lean.form, ip);
+        await drain();
+        const leanBody = pdfCallsFor("ORD-W71")[0]?.body;
+        check(
+            "no city and a long email: the invoice is made",
+            pdfCallsFor("ORD-W71").length,
+            1
+        );
+        check(
+            "... one the form's own rules would refuse",
+            InvoiceSchema.safeParse(JSON.parse(JSON.stringify(leanBody)))
+                .success,
+            false
+        );
+        check(
+            "... the email is printed in full",
+            leanBody?.receiver.email,
+            longEmail
+        );
+        check(
+            "... the city is empty, not made up",
+            leanBody?.receiver.city,
+            ""
+        );
+        check("... and Make is told once", callsFor("ORD-W71").length, 1);
+        checkNotice("ORD-W71", callsFor("ORD-W71")[0], "manual");
+    }
+
+    console.log(
+        "\nInvoice PDF: the body is what the link fills in, as the route's schema reads it"
+    );
+    {
+        const link = buildInvoiceUrl({
+            orderNumber: "ORD-U1",
+            name: "محمد أحمد",
+            phone: "0501234567",
+            email: "m@example.com",
+            city: "الرياض",
+            item: "استشارة مهنية",
+            amountHalalas: 149050,
+        });
+        const cases: Array<[string, Date, string, string]> = [
+            [
+                "noon in Riyadh",
+                new Date("2026-12-07T09:00:00.000Z"),
+                "2026-12-07",
+                "December 7, 2026",
+            ],
+            // 01:30 on the 8th in Riyadh, still the 7th on a clock in UTC
+            [
+                "after midnight in Riyadh",
+                new Date("2026-12-07T22:30:00.000Z"),
+                "2026-12-08",
+                "December 8, 2026",
+            ],
+        ];
+        // The day is the one in Riyadh whatever the clock of the server says
+        // (Vercel's is UTC), and the invoice reads the same in any zone.
+        const savedZone = process.env.TZ;
+        for (const zone of [
+            "UTC",
+            "America/Los_Angeles",
+            "Asia/Riyadh",
+            "Pacific/Kiritimati",
+        ]) {
+            process.env.TZ = zone;
+            for (const [label, now, day, text] of cases) {
+                // What the page does with the link ...
+                const search = new URL(link).searchParams;
+                search.set("date", day);
+                const patch = prefillFromQuery(search.toString(), now);
+                const onPage = applyPrefill(
+                    FORM_DEFAULT_VALUES as unknown as InvoiceType,
+                    patch!
+                );
+                // ... then what the form posts to the route (JSON, with the
+                // totals the charges context works out), and what the route's
+                // schema makes of it
+                const posted = JSON.parse(
+                    JSON.stringify({
+                        ...onPage,
+                        details: {
+                            ...onPage.details,
+                            subTotal: 1490.5,
+                            totalAmount: 1490.5,
+                        },
+                    })
+                );
+                const ours = invoiceBodyFromLink(link, now);
+                check(
+                    `${zone}, ${label}: the same as the page's invoice read by the route's schema`,
+                    sameJson(ours, InvoiceSchema.parse(posted)),
+                    true
+                );
+                check(
+                    `${zone}, ${label}: dated`,
+                    ours.details.invoiceDate,
+                    text
+                );
+            }
+        }
+        if (savedZone === undefined) delete process.env.TZ;
+        else process.env.TZ = savedZone;
+        check(
+            "the amount, with its halalas",
+            invoiceBodyFromLink(link, new Date()).details.items[0].unitPrice,
+            1490.5
+        );
+        check(
+            "a link with nothing to fill in is an error, not an empty invoice",
+            (() => {
+                try {
+                    invoiceBodyFromLink("not a link", new Date());
+                    return "no error";
+                } catch (error) {
+                    return (error as Error).name;
+                }
+            })(),
+            "TypeError"
+        );
+    }
+
+    console.log("\nInvoice PDF: the file name");
+    {
+        check(
+            "<order id> - <client name>.pdf",
+            invoiceFilename("ORD-1", "محمد أحمد"),
+            "ORD-1 - محمد أحمد.pdf"
+        );
+        check(
+            "characters a file name cannot hold are dropped",
+            invoiceFilename("ORD-2", 'a/b\\c:d*e?f"g<h>i|j\u0000k'),
+            "ORD-2 - abcdefghijk.pdf"
+        );
+        check(
+            "white space is collapsed",
+            invoiceFilename("ORD-3", "  محمد \n\t  أحمد  "),
+            "ORD-3 - محمد أحمد.pdf"
+        );
+        check("no name", invoiceFilename("ORD-4", ""), "ORD-4 - عميل.pdf");
+        check(
+            "nothing but unusable characters",
+            invoiceFilename("ORD-5", "/:*"),
+            "ORD-5 - عميل.pdf"
+        );
+        check(
+            "a long name is cut to 60 characters",
+            invoiceFilename("ORD-6", "ا".repeat(100)),
+            `ORD-6 - ${"ا".repeat(60)}.pdf`
+        );
+        check(
+            "... never in the middle of a character",
+            invoiceFilename("ORD-7", "😀".repeat(70)),
+            `ORD-7 - ${"😀".repeat(60)}.pdf`
+        );
+    }
+
+    console.log("\nInvoice PDF: when there is none, and what is logged");
+    {
+        const link = buildInvoiceUrl({
+            orderNumber: "ORD-U2",
+            name: "ليان القرني",
+            phone: "0500000199",
+            email: "layan@example.com",
+            city: "",
+            item: "الخدمة",
+            amountHalalas: 14900,
+        });
+        const input = {
+            invoiceUrl: link,
+            orderNumber: "ORD-U2",
+            customerName: "ليان القرني",
+            now: new Date(),
+        };
+        const hidden = ["ليان", "layan", "0500000199", "ORD-U2", MAKE_TOKEN];
+
+        pdfMode = "ok";
+        const fields = await makeInvoicePdf(input);
+        check(
+            "with a renderer that works: the two fields",
+            `${fields?.invoice_filename}|${Buffer.from(fields?.invoice_pdf_base64 ?? "", "base64").toString()}`,
+            "ORD-U2 - ليان القرني.pdf|%PDF-1.4\n% fake invoice ORD-U2\n"
+        );
+
+        const cases: Array<[string, PdfMode, string, string, number?]> = [
+            ["the renderer fails", "fail", "Error", "EPIPE"],
+            [
+                "it makes something that is not a PDF",
+                "junk",
+                "InvoicePdfError",
+                "NOT_PDF",
+            ],
+            [
+                "it makes a PDF that is too large",
+                "huge",
+                "InvoicePdfError",
+                "TOO_LARGE",
+            ],
+            ["it takes too long", "hang", "InvoicePdfError", "TIMEOUT", 30],
+        ];
+        for (const [label, mode, errorClass, code, timeoutMs] of cases) {
+            pdfMode = mode;
+            let result: unknown = "not run";
+            const logged = await logsOf(async () => {
+                // a plain timer keeps the process alive while the renderer hangs
+                result = await within(
+                    3000,
+                    makeInvoicePdf(input, { timeoutMs })
+                );
+            });
+            pdfMode = "ok";
+            releaseHungPdfs();
+            const logText = JSON.stringify(logged);
+            check(`${label}: no PDF`, result, null);
+            check(
+                `... logged once, by kind`,
+                logged.length === 1 &&
+                    logText.includes("[settle:invoice-pdf]") &&
+                    logText.includes(`"errorClass":"${errorClass}"`) &&
+                    logText.includes(`"code":"${code}"`),
+                true
+            );
+            check(
+                "... nothing of the client, the order or the token",
+                hidden.some((secret) => logText.includes(secret)),
+                false
+            );
+        }
+
+        const logged = await logsOf(async () => {
+            check(
+                "a link that is not one: no PDF",
+                await makeInvoicePdf({ ...input, invoiceUrl: "not a link" }),
+                null
+            );
+        });
+        check("... logged once", logged.length, 1);
+    }
+
+    console.log("\nNotice to Make: no PDF, and the notice goes all the same");
+    {
+        const ip = "10.20.1.5";
+        const hidden = [
+            MAKE_TOKEN,
+            "make.com",
+            "سلمان",
+            "salman@example.com",
+            "0500000175",
+            "ORD-W75",
+        ];
+
+        // the renderer fails (the owner's button)
+        const button = await openOrder(
+            "ORD-W75",
+            "P1",
+            "سلمان الغامدي",
+            "0500000175",
+            {
+                Email: "salman@example.com",
+            }
+        );
+        pdfMode = "fail";
+        let pressed: Page | undefined;
+        const logged = await logsOf(async () => {
+            pressed = await press(button.form, ip);
+            await drain();
+        });
+        pdfMode = "ok";
+        check("the press is answered (200)", pressed?.status, 200);
+        check(
+            "... with the success page",
+            pressed?.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W75"), "حالة الدفع"),
+            PAID
+        );
+        check("the PDF was tried once", pdfCallsFor("ORD-W75").length, 1);
+        check("Make is told once", callsFor("ORD-W75").length, 1);
+        checkNotice("ORD-W75", callsFor("ORD-W75")[0], "manual", false);
+        check(
+            "logged once, by kind",
+            logged.length === 1 &&
+                JSON.stringify(logged).includes("[settle:invoice-pdf]") &&
+                JSON.stringify(logged).includes('"code":"EPIPE"'),
+            true
+        );
+        check(
+            "nothing of the client, the order, the address or the token",
+            hidden.some((secret) => JSON.stringify(logged).includes(secret)),
+            false
+        );
+
+        // not a PDF (a bank SMS)
+        await openOrder("ORD-W76", "P10", "عبير الدوسري", "0500000176");
+        pdfMode = "junk";
+        let junk: { status: number; body: any } | undefined;
+        const loggedJunk = await logsOf(async () => {
+            junk = await smsPost(
+                bankSms("99", "عبير الدوسري", "26/12/29 15:00")
+            );
+            await drain();
+        });
+        pdfMode = "ok";
+        check(
+            "an SMS, the renderer's output is no PDF: settled",
+            junk?.body.orderNumber,
+            "ORD-W76"
+        );
+        checkNotice("ORD-W76", callsFor("ORD-W76")[0], "sms", false);
+        check("... logged once", loggedJunk.length, 1);
+
+        // too large
+        const big = await openOrder(
+            "ORD-W77",
+            "P1",
+            "حمد السبيعي",
+            "0500000177"
+        );
+        pdfMode = "huge";
+        await logsOf(async () => {
+            await press(big.form, ip);
+            await drain();
+        });
+        pdfMode = "ok";
+        check(
+            "a PDF over the limit is left out: Make is told once",
+            callsFor("ORD-W77").length,
+            1
+        );
+        checkNotice("ORD-W77", callsFor("ORD-W77")[0], "manual", false);
+
+        // the PDF takes long: the answer does not wait for it, the notice follows it
+        const slow = await openOrder(
+            "ORD-W78",
+            "P1",
+            "ياسر الحربي",
+            "0500000178"
+        );
+        pdfMode = "hang";
+        const answered = await within(3000, press(slow.form, ip));
+        await drain();
+        check(
+            "the press is answered while the PDF is still being made",
+            answered?.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check(
+            "the order is paid",
+            prop(fake.order("ORD-W78"), "حالة الدفع"),
+            PAID
+        );
+        check("the PDF is being made", pdfCallsFor("ORD-W78").length, 1);
+        check(
+            "Make is not told yet: the notice follows the PDF",
+            callsFor("ORD-W78").length,
+            0
+        );
+        pdfMode = "ok";
+        releaseHungPdfs();
+        await drain();
+        check(
+            "when the PDF is there, Make is told once",
+            callsFor("ORD-W78").length,
+            1
+        );
+        checkNotice("ORD-W78", callsFor("ORD-W78")[0], "manual");
+    }
+
+    console.log("\nNotice to Make: the real sender");
+    {
+        const payload: SheetPayload = {
+            order_type: "payment_confirmed",
+            order_id: "ORD-W50",
+            payment_status: PAID,
+            confirmed_at: "2026-12-29T10:00:00.000Z",
+            source: "manual",
+            sheet_token: MAKE_TOKEN,
+        };
+        const seen: Array<{ url: string; init: RequestInit }> = [];
+        const answering =
+            (status: number): typeof fetch =>
+            async (input, init) => {
+                seen.push({ url: String(input), init: init ?? {} });
+                return new Response(null, { status });
+            };
+
+        await postToMake(MAKE_URL, payload, { fetchImpl: answering(200) });
+        const sent = seen[0];
+        check("one request", seen.length, 1);
+        check("to the webhook URL", sent?.url, MAKE_URL);
+        check("a POST", sent?.init.method, "POST");
+        check(
+            "with a JSON content type",
+            new Headers(sent?.init.headers).get("content-type"),
+            "application/json"
+        );
+        check(
+            "the body is the payload",
+            sent?.init.body,
+            JSON.stringify(payload)
+        );
+        check(
+            "a redirect is not followed (the body carries the token)",
+            sent?.init.redirect,
+            "error"
+        );
+        check(
+            "it can be given up on",
+            sent?.init.signal instanceof AbortSignal,
+            true
+        );
+        check("after 8 seconds", SHEET_TIMEOUT_MS, 8000);
+
+        // with the invoice PDF, which is just two more fields of the same JSON
+        const withPdf: SheetPayload = {
+            ...payload,
+            invoice_pdf_base64: Buffer.from("%PDF-1.4 x").toString("base64"),
+            invoice_filename: "ORD-W50 - عميل.pdf",
+        };
+        await postToMake(MAKE_URL, withPdf, { fetchImpl: answering(200) });
+        check(
+            "with the PDF fields: the body is the payload, as one JSON",
+            seen[seen.length - 1]?.init.body,
+            JSON.stringify(withPdf)
+        );
+
+        for (const status of [201, 204]) {
+            check(
+                `HTTP ${status} is fine`,
+                await failureOf(
+                    postToMake(MAKE_URL, payload, {
+                        fetchImpl: answering(status),
+                    })
+                ),
+                null
+            );
+        }
+        for (const status of [301, 400, 404, 429, 500, 503]) {
+            const error = await failureOf(
+                postToMake(MAKE_URL, payload, {
+                    fetchImpl: answering(status),
+                })
+            );
+            check(
+                `HTTP ${status} fails, by its status`,
+                error instanceof SheetWebhookError &&
+                    error.code === `HTTP_${status}`,
+                true
+            );
+        }
+        const refusal = await failureOf(
+            postToMake(MAKE_URL, payload, { fetchImpl: answering(500) })
+        );
+        check(
+            "the error says nothing of the address or the token",
+            [MAKE_TOKEN, "make.com"].some((part) =>
+                refusal?.message.includes(part)
+            ),
+            false
+        );
+
+        const refused = Object.assign(new TypeError("fetch failed"), {
+            code: "ECONNREFUSED",
+        });
+        const network = await failureOf(
+            postToMake(MAKE_URL, payload, {
+                fetchImpl: async () => {
+                    throw refused;
+                },
+            })
+        );
+        check("a network error comes through as it is", network, refused);
+
+        const neverAnswers: typeof fetch = (_input, init) =>
+            new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener(
+                    "abort",
+                    () => reject(init?.signal?.reason),
+                    { once: true }
+                );
+            });
+        const started = Date.now();
+        // a plain timer keeps the process alive; the one inside the signal does not
+        const timedOut = await within(
+            2000,
+            failureOf(
+                postToMake(MAKE_URL, payload, {
+                    fetchImpl: neverAnswers,
+                    timeoutMs: 30,
+                })
+            )
+        );
+        check(
+            "a Make that never answers is given up on",
+            timedOut?.name,
+            "TimeoutError"
+        );
+        check("... soon", Date.now() - started < 1500, true);
+    }
+
+    console.log("\nNotice to Make: inside a request it waits for the response");
+    {
+        const ip = "10.20.0.9";
+        // A request scope as Next sets it up, whose `after` only collects the work.
+        const scheduled: Array<() => Promise<void>> = [];
+        const inRequest = (after: (task: () => Promise<void>) => void) =>
+            ({ afterContext: { after } }) as never;
+
+        const first = await openOrder(
+            "ORD-W60",
+            "P1",
+            "رائد الزهراني",
+            "0500000160"
+        );
+        const pressed = await workAsyncStorage.run(
+            inRequest((task) => void scheduled.push(task)),
+            () => press(first.form, ip)
+        );
+        check(
+            "the press is answered",
+            pressed.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        check("Make has not been called yet", callsFor("ORD-W60").length, 0);
+        check("the notice waits in `after`", scheduled.length, 1);
+        await scheduled[0]?.();
+        check(
+            "run after the response, Make is told once",
+            callsFor("ORD-W60").length,
+            1
+        );
+        checkNotice("ORD-W60", callsFor("ORD-W60")[0], "manual");
+
+        // where `after` cannot wait (no waitUntil) it throws: the notice starts at once
+        const second = await openOrder(
+            "ORD-W61",
+            "P1",
+            "رائد الزهراني",
+            "0500000161"
+        );
+        const unavailable = await workAsyncStorage.run(
+            inRequest(() => {
+                throw new Error("`after` cannot wait here");
+            }),
+            () => press(second.form, ip)
+        );
+        check(
+            "no way to wait: the press is still answered",
+            unavailable.html.includes("تم تأكيد الدفع"),
+            true
+        );
+        await drain();
+        check(
+            "... and the notice starts at once",
+            callsFor("ORD-W61").length,
+            1
+        );
+    }
+
+    console.log("\nNotice to Make: everything it was told in this run");
+    {
+        const told = sheetCalls.map((call) => call.payload.order_id);
+        const page = (id: string) => fake.order(id);
+        const excluded = [
+            "family-financial-plan",
+            "personal-financial-plan",
+            "private-financial-consulting",
+        ];
+        check("a good many orders were announced", told.length >= 20, true);
+        check("none twice", new Set(told).size, told.length);
+        check(
+            "all to the one webhook with the one token",
+            sheetCalls.filter(
+                (call) =>
+                    call.url !== MAKE_URL ||
+                    call.payload.sheet_token !== MAKE_TOKEN
+            ).length,
+            0
+        );
+        const withoutPdf = sheetCalls.filter(
+            (call) => call.payload.invoice_pdf_base64 === undefined
+        );
+        check(
+            "all with exactly the agreed fields, with or without the PDF",
+            sheetCalls.filter((call) => {
+                const keys = Object.keys(call.payload).sort().join(",");
+                return keys !== SHEET_KEYS && keys !== SHEET_KEYS_WITH_PDF;
+            }).length,
+            0
+        );
+        check(
+            "every PDF is the invoice of the order it came with",
+            sheetCalls.filter(
+                (call) =>
+                    call.payload.invoice_pdf_base64 !== undefined &&
+                    Buffer.from(call.payload.invoice_pdf_base64, "base64")
+                        .toString()
+                        .split("\n")[1] !==
+                        `% fake invoice ${call.payload.order_id}`
+            ).length,
+            0
+        );
+        check(
+            "the notices without a PDF are the ones made so on purpose",
+            withoutPdf.map((call) => call.payload.order_id).join(","),
+            "ORD-W75,ORD-W76,ORD-W77"
+        );
+        check(
+            "every invoice was made in Arabic for this deployment",
+            pdfCalls.filter(
+                (call) => call.locale !== "ar" || call.origin !== INVOICE_ORIGIN
+            ).length,
+            0
+        );
+        check(
+            "every one is paid in Notion",
+            told.filter((id) => prop(page(id), "حالة الدفع") !== PAID).length,
+            0
+        );
+        check(
+            "... with an invoice link",
+            told.filter((id) => prop(page(id), "رابط الفاتورة") === "").length,
+            0
+        );
+        check(
+            "... and the time sent is the time written",
+            sheetCalls.filter(
+                (call) =>
+                    call.payload.confirmed_at !==
+                    confirmedAtOf(call.payload.order_id)
+            ).length,
+            0
+        );
+        check(
+            "... and the source is the one written",
+            sheetCalls.filter(
+                (call) =>
+                    call.payload.source !==
+                    (prop(page(call.payload.order_id), "مصدر تأكيد الدفع") ===
+                    "رسالة بنك الراجحي"
+                        ? "sms"
+                        : "manual")
+            ).length,
+            0
+        );
+        check(
+            "none is a test order or an excluded item",
+            told.filter(
+                (id) =>
+                    page(id)?.properties["اختبار"]?.checkbox === true ||
+                    prop(page(id), "اسم العميل").includes("اختبار") ||
+                    prop(page(id), "ملاحظات").includes("اختبار") ||
+                    excluded.includes(prop(page(id), "معرف المنتج أو الخدمة"))
+            ).length,
+            0
         );
     }
 
